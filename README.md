@@ -18,10 +18,10 @@ achievements too.
 ## Install
 
 **Easiest:** in the game's launcher, use **Import mod .zip** (or just drag
-`Praise-Helix-v1.11.zip` onto the game window). Works the same on Windows, Mac and
+`praise_helix-1.11.0.zip` onto the game window). Works the same on Windows, Mac and
 Linux.
 
-**Manually:** unzip `Praise-Helix-v1.11.zip` into a `praise_helix` folder inside the
+**Manually:** unzip `praise_helix-1.11.0.zip` into a `praise_helix` folder inside the
 game's `mods` folder:
 
 | OS | Mods folder |
