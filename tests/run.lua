@@ -9,9 +9,12 @@
 --   * that A is never pressed on RELEASE, or during a release, in any PC
 --   * the driver through the engine's REAL Input: speeds, the swinging
 --     direction mix, the start-in-the-overworld delay, START+SELECT to stop (keys,
---     pad and touch; never the mod's own presses), HELIX's 0.9 s queue and
---     its self-removing view, the soft-reset guard, and how little it does
---     per frame.
+--     pad and touch; never the mod's own presses), HELIX's 0.6 s queue and
+--     its self-removing view, the soft-reset guard, SELECT's lighter weight,
+--     and how little it does (and allocates) per frame.
+--
+-- Lint first:  luacheck .
+-- Achievements (with Recomp Achievements beside it): tests/achievements.lua   (uses the mod's .luacheckrc)
 
 package.path = "./?.lua;./?/init.lua;" .. package.path
 love = love or require("tests.love_stub")
@@ -479,16 +482,18 @@ for gen = 1, 3 do
     -- edgesSeen gets every edge the game sees, modLog every press the mod
     -- starts (the crowd's, and your queued HELIX commands)
     local edgesSeen, modLog = {}, {}
+    -- (press records are pooled, so a new press is told by its serial)
+    local function serialOf(h) return h and h.serial or nil end
     local function tick(game)
-      local h, p = I.state.held, I.state.playerHeld
+      local h, p = serialOf(I.state.held), serialOf(I.state.playerHeld)
       I.step(game)
       Input:step()
       for _, b in ipairs(BUTTONS) do
         if Input:wasPressed(b) then edgesSeen[#edgesSeen + 1] = b end
       end
       local h2, p2 = I.state.held, I.state.playerHeld
-      if h2 and h2 ~= h then modLog[#modLog + 1] = { t = I.state.tick, btn = h2.btn, who = "crowd" } end
-      if p2 and p2 ~= p then modLog[#modLog + 1] = { t = I.state.tick, btn = p2.btn, who = "you" } end
+      if h2 and h2.serial ~= h then modLog[#modLog + 1] = { t = I.state.tick, btn = h2.btn, who = "crowd" } end
+      if p2 and p2.serial ~= p then modLog[#modLog + 1] = { t = I.state.tick, btn = p2.btn, who = "you" } end
     end
     local function run(speed, steps, game)
       setOpt("speed", speed)
@@ -516,6 +521,43 @@ for gen = 1, 3 do
     end
     setOpt("events", "off")   -- events are tested on their own, below
 
+    -- ---- always OFF at boot, and only on once you turn it on
+    do
+      -- a speed saved from last time (HELIX) is set back to OFF on the
+      -- first tick, before it can press anything
+      check(not I.state.booted, tag .. "(nothing has ticked yet)")
+      setOpt("speed", "helix")
+      local game = newGame(); current = { up = true }
+      game.save.options.modOptions = { praise_helix = { speed = "helix" } }
+      edgesSeen, modLog = {}, {}
+      for _ = 1, 600 do tick(game) end
+      eq(speedNow(), "off", tag .. "a saved HELIX is OFF again when the game starts")
+      eq(game.save.options.modOptions.praise_helix.speed, "off", tag .. "and the save's copy says OFF too")
+      eq(#modLog, 0, tag .. "nothing is pressed after a boot, not even in the overworld")
+      check(not I.viewInstalled(), tag .. "(and HELIX's view is not put in place)")
+      -- you turn it on in its OPTIONS: it waits for the overworld, then runs
+      ow = false
+      setOpt("speed", "brdjesus")
+      for _ = 1, 600 do tick(game) end
+      eq(#modLog, 0, tag .. "turned on in OPTIONS: nothing while the menus are up")
+      ow = true
+      for _ = 1, 600 do tick(game) end
+      check(#modLog > 5, tag .. "back in the overworld, it starts")
+      setOpt("speed", "off"); tick(game)
+      -- if the OFF can't be written, it is held OFF until the option changes
+      I.state.booted = false
+      setOpt("speed", "helix")
+      local bare = { input = Input }
+      reset(); current = { up = true }
+      edgesSeen, modLog = {}, {}
+      for _ = 1, 300 do tick(bare) end
+      eq(#modLog, 0, tag .. "an OFF that can't be saved still holds it OFF")
+      setOpt("speed", "brdjesus")
+      for _ = 1, 300 do tick(bare) end
+      check(#modLog > 3, tag .. "until you pick a speed yourself")
+      setOpt("speed", "off"); tick(bare)
+    end
+
     -- ---- the settings behind the speeds
     local B, H = I.SPEEDS.brdjesus, I.SPEEDS.helix
     eq(B.gap .. "/" .. H.gap .. "/" .. I.PLAYER_EVERY, "30/11/36",
@@ -525,6 +567,8 @@ for gen = 1, 3 do
     eq(roles(B), "45/35/13/7", tag .. "BRDJESUS: followers / noise / herders / trolls")
     eq(roles(H), "40/40/11/9", tag .. "HELIX: followers / noise / herders / trolls")
     eq(I.HOLD .. "/" .. I.HOLD_FACE, "12/2", tag .. "a direction is held 12 frames, A/B/START/SELECT 2")
+    eq(I.STOP_HOLD .. "/" .. I.BEAT .. "/" .. I.RIOT_GAP .. "/" .. I.LULL_STEPS, "15/600/10/240",
+      tag .. "seconds become ticks: 0.25 s stop, 10 s beat, riot gap, 4 s lull")
     eq(B.event .. "@" .. B.eventEvery, "0.25@900", tag .. "BRDJESUS: a 1 in 4 event chance every 15 s")
     check(math.abs(H.event - 1 / 3) < 1e-9 and H.eventEvery == 600, tag .. "HELIX: a 1 in 3 event chance every 10 s")
     check(not B.queue and H.queue, tag .. "only HELIX queues your own input")
@@ -547,7 +591,8 @@ for gen = 1, 3 do
     for name, c in pairs({ brdjesus = B, helix = H }) do
       local seen = {}
       for _ = 1, 300 do seen[I.newCrowd(c)] = true end
-      check(seen[1 - c.wander] and seen[1] and seen[1 + c.wander], tag .. name .. ": the crowd's size swings both ways")
+      check(seen[I.round2(1 - c.wander)] and seen[1] and seen[I.round2(1 + c.wander)],
+        tag .. name .. ": the crowd's size swings both ways (kept to two decimals)")
       local count = 0
       for _ in pairs(seen) do count = count + 1 end
       eq(count, 3, tag .. name .. ": and only to those three sizes")
@@ -591,7 +636,7 @@ for gen = 1, 3 do
       current = { up = true, down = true, left = true, right = true, a = true, b = true, start = true, select = true }
       setOpt("events", "on")
       run(sp, 600 * 30, game)
-      local overlapOk, gapOk = true, true
+      local gapOk = true
       for i = 2, #modLog do
         local prev, e = modLog[i - 1], modLog[i]
         if e.t - prev.t < I.holdFor(prev.btn) + 1 then gapOk = false end
@@ -616,8 +661,6 @@ for gen = 1, 3 do
       local game = newGame(); current = { up = true }
       run("helix", 600, game)
       finishHolds(game)
-      local held = 0
-      for _, b in ipairs(edgesSeen) do if b == "up" then held = held + 1 end end
       local frames = 0
       game = newGame(); current = { up = true }
       setOpt("speed", "helix")
@@ -818,6 +861,28 @@ for gen = 1, 3 do
       reset()
     end
 
+    -- ---- SELECT is weighted about 15% under A, B and START
+    do
+      eq(I.BUTTON_WEIGHTS.select, 0.85, tag .. "SELECT's weight is 0.85 of A's")
+      local n, got = 200000, { a = 0, b = 0, start = 0, select = 0 }
+      local faceOnly = { a = true, b = true, start = true, select = true }
+      for _ = 1, n do local b = I.pick(faceOnly); got[b] = got[b] + 1 end
+      local base = (got.a + got.b + got.start) / 3
+      local ratio = got.select / base
+      check(ratio > 0.82 and ratio < 0.88,
+        tag .. ("the noise presses SELECT about 15%% less than A/B/START (%.3f)"):format(ratio))
+      -- across the whole crowd (no memory, so followers fill in): SELECT
+      -- comes up less than A and B, and well under START
+      local game = newGame()
+      current = { up = true, down = true, left = true, right = true, a = true, b = true, start = true, select = true }
+      run("brdjesus", 600 * 480, game)
+      local c = { a = 0, b = 0, start = 0, select = 0 }
+      for _, e in ipairs(crowdPresses()) do if c[e.btn] then c[e.btn] = c[e.btn] + 1 end end
+      local ab = (c.a + c.b) / 2
+      check(c.select < ab * 0.95 and c.select < c.start,
+        tag .. ("overall: SELECT %d under A/B %.0f (x%.2f) and START %d"):format(c.select, ab, c.select / ab, c.start))
+    end
+
     -- ---- events
     do
       -- how often they start, each 10 s
@@ -854,8 +919,6 @@ for gen = 1, 3 do
         local game = newGame(); current = { a = true }
         setOpt("speed", name)
         tick(game)
-        local rolls, saved = {}, I.onEventBeat
-        local t0 = I.state.tick
         local seenAt = {}
         for _ = 1, c.eventEvery * 4 + 1 do
           local before = I.state.eventBeat
@@ -1032,7 +1095,7 @@ for gen = 1, 3 do
       local game
       local function fireGamepad(button, phase)
         local seenSelect
-        local vanilla = function(g, c) seenSelect = g.input:isDown("select") end
+        local vanilla = function(g) seenSelect = g.input:isDown("select") end
         Runtime.hooks:call("input.gamepad", vanilla, game, { phase = phase, button = button })
         return seenSelect
       end
@@ -1055,7 +1118,7 @@ for gen = 1, 3 do
       setOpt("speed", "off"); tick(game)
       game = newGame(); current = {}
       hold("select", "pad:1:back")
-      eq(fireGamepad("b", "pressed"), true, tag .. "your own real SELECT still works for a real B press")
+      eq(fireGamepad("b", "pressed"), true, tag .. "OFF: your own real SELECT still reads as held for a real B")
       let("select", "pad:1:back")
       game = newGame(); current = { select = true }
       setOpt("speed", "brdjesus")
@@ -1064,6 +1127,90 @@ for gen = 1, 3 do
       eq(fireGamepad("b", "pressed"), true, tag .. "holding your own SELECT too: still seen, ours or not")
       let("select", "pad:1:back")
       setOpt("speed", "off"); tick(game)
+    end
+
+    -- ---- TILT and COLORS are off while it runs
+    do
+      local Runtime = require("src.mods.Runtime")
+      local GamepadMap = require("src.core.GamepadMap")
+      local fired
+      local game
+      local function key(k, phase)
+        fired = nil
+        Runtime.hooks:call("input.key", function() fired = k end, game, { phase = phase or "pressed", key = k })
+        return fired ~= nil
+      end
+      -- a stand-in for the engine's padPressedBody, SELECT held: the chord
+      -- (Gen 1/2 self:keypressed(digit), Gen 3 self:_hotkey(digit)), else
+      -- the button goes on to the input
+      local chordFired
+      local function pad(button)
+        chordFired = nil
+        local vanilla = function(g, c)
+          local digit = GamepadMap.displayChordDigit(c.button)
+          if digit then
+            if gen == 3 then
+              if g:_hotkey(digit) then return end
+            else
+              g:keypressed(digit)
+              return
+            end
+          end
+          Input:gamepadpressed(nil, c.button)
+        end
+        Runtime.hooks:call("input.gamepad", vanilla, game, { phase = "pressed", button = button })
+        local down = Input:isDown(GamepadMap.mapGamepadButton(button) == "a" and "a" or "b")
+        Input:gamepadreleased(nil, button)
+        return down
+      end
+      local function newPadGame()
+        local g0 = newGame()
+        g0.stack = stackOf({ isOverworld = true })
+        g0.keypressed = function(_, d) chordFired = d end
+        g0._hotkey = function(_, d) chordFired = d return true end
+        return g0
+      end
+      -- (the headless Input has no pad bindings of its own)
+      local hadBindings = Input.padBindings
+      Input.padBindings = hadBindings or { a = "a", b = "b" }
+      game = newPadGame(); current = nil
+      setOpt("speed", "brdjesus"); tick(game)
+      check(I.state.cfg ~= nil, tag .. "(PRAISE HELIX is on)")
+      if gen == 3 then
+        eq(key("3"), false, tag .. "ON: the 3 key (TILT) does nothing")
+        eq(key("kp3"), false, tag .. "nor the keypad's 3")
+        eq(key("2"), true, tag .. "Gen 3 has no COLORS key: 2 goes through")
+        game.input.captureArmed = true
+        eq(key("3"), true, tag .. "a key capture still gets 3")
+        game.input.captureArmed = nil
+      else
+        eq(key("3"), false, tag .. "ON: the 3 key (TILT) does nothing")
+        eq(key("2"), false, tag .. "ON: the 2 key (COLORS) does nothing")
+        eq(key("kp2"), false, tag .. "nor the keypad's 2")
+        if gen == 1 then
+          game.stack = stackOf({ isOverworld = true }, { onKeyPressed = function() end })
+          eq(key("3"), true, tag .. "a screen that owns the keyboard still gets 3")
+          game.stack = stackOf({ isOverworld = true })
+        end
+      end
+      eq(key("4"), true, tag .. "other hotkeys (4: ZOOM) are untouched")
+      eq(key("3", "released"), true, tag .. "releases are untouched")
+      -- the pad chord: SELECT+A / SELECT+B are just A and B
+      for _, button in ipairs({ "a", "b" }) do
+        local digit = GamepadMap.displayChordDigit(button)
+        eq(pad(button), true, tag .. "ON: SELECT+" .. button:upper() .. " reaches the game as " .. button:upper())
+        eq(chordFired, nil, tag .. "ON: and its " .. (digit == "2" and "COLORS" or "TILT") .. " shortcut never fires")
+      end
+      check(rawget(game, "keypressed") ~= nil and rawget(game, "_hotkey") ~= nil
+        and game.keypressed ~= nil, tag .. "(the game's own methods are put back)")
+      eq(pad("y"), false, tag .. "other chords (SELECT+Y) are left alone")
+      check(chordFired == "5", tag .. "(SELECT+Y still sends its 5)")
+      -- OFF: the recomp's shortcuts are back
+      setOpt("speed", "off"); tick(game)
+      eq(key("3"), true, tag .. "OFF: the 3 key reaches the game again")
+      pad("b")
+      eq(chordFired, GamepadMap.displayChordDigit("b"), tag .. "OFF: SELECT+B is the recomp's shortcut again")
+      Input.padBindings = hadBindings
     end
 
     -- ---- HELIX's queue: one of your inputs reaches the game every 0.6 s
@@ -1173,11 +1320,36 @@ for gen = 1, 3 do
       modLog = {}
       for _ = 1, 1200 do tick(game) end
       eq(calls.allowed, #crowdPresses(), tag .. "ON: the screen is classified once per press, not per frame")
+      -- allocations: 30 s of HELIX with every button allowed, the mod's
+      -- step alone (no test bookkeeping), garbage collection paused
+      game = newGame()
+      current = { up = true, down = true, left = true, right = true, a = true, b = true, start = true, select = true }
+      setOpt("speed", "helix")
+      for _ = 1, 600 do I.step(game); Input:step() end
+      collectgarbage("collect")
+      collectgarbage("stop")
+      local kb0 = collectgarbage("count")
+      for _ = 1, 1800 do I.step(game); Input:step() end
+      local kb = collectgarbage("count") - kb0
+      collectgarbage("restart")
+      print(("note: %s30 s of HELIX allocated %.1f KB (mod + engine input)"):format(tag, kb))
+      -- (nearly all of that is the engine's mod.input.press: a fresh source
+      -- string and token per press, which a mod can't pool)
+      -- with no press due, the mod's own step allocates next to nothing
+      current = nil
+      for _ = 1, 60 do I.step(game); Input:step() end
+      collectgarbage("collect")
+      collectgarbage("stop")
+      kb0 = collectgarbage("count")
+      for _ = 1, 1800 do I.step(game); Input:step() end
+      kb = collectgarbage("count") - kb0
+      collectgarbage("restart")
+      check(kb < 16, tag .. ("30 s of HELIX with nothing to press allocates %.1f KB"):format(kb))
     end
 
     Ctx.allowed, Ctx.top, Ctx.overworld, Ctx.locks = realCtx.allowed, realCtx.top, realCtx.overworld, realCtx.locks
     setOpt("speed", "off")
-    tick(game)
+    tick(newGame())
   end
   r.release()
 end
