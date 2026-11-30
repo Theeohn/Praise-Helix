@@ -1,7 +1,7 @@
 {
   "id": "praise_helix",
   "name": "Praise Helix",
-  "version": "1.0",
+  "version": "1.11",
   "api": 2,
   "entry": "main.lua",
   "profile": "content",
@@ -10,10 +10,10 @@
   "game_version": "0.0.0-dev || >=0.1.69 <3.0.0",
   "priority": 100,
   "dependencies": [],
-  "optional_dependencies": [],
+  "optional_dependencies": ["recomp_achievements@>=0.1.0"],
   "conflicts": [],
   "permissions": ["engine_internals"],
   "affects_link": false,
-  "description": "Twitch Plays Pokemon on top of your own buttons, on all eleven games: a virtual chat that mostly follows what you do, a little late, with noise, herders, trolls and the odd START riot. HELIX queues your own inputs too. It never presses A on RELEASE, never saves your game, stays out of settings and the Mod Manager, and holding START+SELECT turns it off.",
+  "description": "Twitch Plays Pokemon on top of your own buttons, on all eleven games: a virtual chat that mostly follows what you do, a little late, with noise, herders, trolls and the odd START riot. HELIX queues your own inputs too. Always OFF at boot; it never presses A on RELEASE, never saves your game, stays out of settings and the Mod Manager, switches off TILT/COLORS while it runs, and holding START+SELECT turns it off. With Recomp Achievements installed, it adds 40 TPP lore achievements.",
   "github": "Theeohn/Praise-Helix"
 }

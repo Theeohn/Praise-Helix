@@ -10,15 +10,18 @@ It goes nearly everywhere you can, the way the stream did: the bag, the
 party, the PC, shops, the POKéMON CENTER, the Day-Care, NPCs' questions,
 berry trees. It stays out of the few places that could actually hurt your
 game or your setup, it never presses A on **RELEASE**, it never saves your
-game, and holding **START+SELECT** turns it off.
+game, and holding **START+SELECT** turns it off. It's always OFF when the
+game starts, and while it's on, the recomp's TILT and COLORS shortcuts are
+switched off. With Recomp Achievements installed, it adds 40 TPP lore
+achievements too.
 
 ## Install
 
 **Easiest:** in the game's launcher, use **Import mod .zip** (or just drag
-`Praise-Helix-v1.0.zip` onto the game window). Works the same on Windows, Mac and
+`Praise-Helix-v1.11.zip` onto the game window). Works the same on Windows, Mac and
 Linux.
 
-**Manually:** unzip `Praise-Helix-v1.0.zip` into a `praise_helix` folder inside the
+**Manually:** unzip `Praise-Helix-v1.11.zip` into a `praise_helix` folder inside the
 game's `mods` folder:
 
 | OS | Mods folder |
@@ -46,9 +49,15 @@ In the Mod Manager (`F10`) → **Praise Helix** → **OPTIONS**:
 | `EVENTS` | ON / OFF | Now and then, something happens in chat: a START riot, a lull, or a streak of one direction (see below). ON by default. |
 | `BATTLES` | OFF / TRAINERS / ALL | Which battles the crowd plays in. TRAINERS (the default) leaves wild battles to you, so a random FIGHT can't knock out a legendary or a shiny you wanted to catch. |
 
+**It's always OFF when the game starts.** Even if you left it on last
+time, PRAISE HELIX is set back to OFF at boot. It only ever runs after you
+turn it on here, in its OPTIONS.
+
 **It starts in the overworld.** After you turn it on (or change the speed),
-nothing happens until you've closed the menus and are back walking around.
-If you change your mind on the way out, there's nothing to fix.
+nothing happens until you've left the Mod Manager and the START menu and
+are back walking around. From then on the crowd keeps going until you hold
+START+SELECT. If you change your mind on the way out, there's nothing to
+fix.
 
 **Who's in the crowd.** Every press comes from one of four kinds of viewer:
 
@@ -62,6 +71,11 @@ If you change your mind on the way out, there's nothing to fix.
 When there's nothing of yours left to copy, the followers' turn goes to the
 rest of the crowd. The noise's mix of directions to everything else swings
 every 10 seconds between 8:2, 7:3 and 6:4 (8:2 a little less often).
+
+**SELECT is pressed a little less.** Among A, B, START and SELECT, the
+noise picks SELECT about 15% less often than each of the others. With the
+trolls and riots adding STARTs on top, the crowd's SELECT ends up below A
+and B, and well below START.
 
 **What the followers remember.** Your presses, in order, the last 8 of them.
 Mashing one button only counts twice in a row, so frustration doesn't snowball.
@@ -98,6 +112,32 @@ here. A quick brush of both buttons doesn't count, and neither do the mod's
 own presses: the crowd presses START and SELECT too, riots included, and
 that never stops it. While you're holding them, the crowd starts no new
 presses.
+
+## TPP achievements
+
+With **[Recomp Achievements](https://github.com/ElvieBlooms/recomp_achievements)**
+installed too, Praise Helix adds 40 Twitch Plays Pokemon lore achievements
+to it, under their own **PRAISE HELIX** tab in the TROPHIES menu. Without
+it, nothing changes: Praise Helix runs exactly as before.
+
+Each of the recomp's 11 games gets its own run's set, plus 18 universal ones
+that every game has (24 on each Kanto and Hoenn game, 23 on Johto's):
+
+| Set | Games | Achievements |
+| --- | --- | --- |
+| TPP Red | Red, Blue, Yellow | Consult the Helix, The False Prophet, Goodbye Jay Leno, Bird Jesus, All-Terrain Venomoth |
+| TPP Crystal | Gold, Silver, Crystal | Lazorgator's Wrath, Prince Omelette, Burrito's Friendship, Meet Your Maker, Wooper Goldberg |
+| TPP Emerald | Ruby, Sapphire, Emerald | M4 the Tank, M4 Reaches 100, Zexinja's Departure, 5555 (Five-Seven), Floor Tile Madness, 103 Attempts |
+| TPP FireRed | FireRed, LeafGreen | Chairman Meow, S Tank Rollout, Slash's Rampage, Fossil Resurrected, Sevii Chaos |
+| Kanto | Red, Blue, Yellow, FireRed, LeafGreen | Mr. Giovanni's Wild Ride (50 Rocket Hideout spinners) |
+| Universal | every game | Praise Helix!, Lord Helix Ascends, Temptation of the Dome, Balance of Amber, Seek Guidance, Who Needs Money?, Feathered Messiah, The False Prophet Lives, No Gods No Kings, All-Terrain Spirit, Top Percentage, Bloody Sunday, The PC Demands Blood, Anarchy Aim, Start9, Conscientious Objector, Voices Are Distracted, Democracy Wasn't Needed |
+
+They count whether PRAISE HELIX is on or not, and the crowd's presses count
+as chat's: if the crowd picks the Helix Fossil in your bag, the Helix was
+consulted. The one exception is **Conscientious Objector** (no inputs for
+10 minutes), which only counts *your* buttons, so leaving it to the crowd
+is how it's done. The records are Recomp Achievements' own, kept in your
+save.
 
 ## Where the chaos goes
 
@@ -143,14 +183,14 @@ in the overworld:
 - The crowd's presses come from Praise Helix's own input source. They can't
   release or override a button you're holding, and a random press is never
   the button that completes the soft-reset chord (A+B+START+SELECT).
-- **TILT / COLORS can't be hijacked.** On a gamepad, the recomp's own
-  SELECT+A (COLORS) and SELECT+B (TILT) display shortcuts fire the instant
-  you press a real A or B while SELECT reads as held -- it can't tell your
-  hold from ours. So our own held SELECT (the chaos, or your own command
-  echoed back in HELIX) steps aside for that one real press and comes
-  straight back after. Your own SELECT, really held, still works the
-  shortcut as it always did. On keyboard, TILT and COLORS are a literal "3"
-  / "2" keypress the mod has no way to send.
+- **TILT and COLORS are off while it runs.** With PRAISE HELIX on
+  (BRDJESUS or HELIX), the recomp's display shortcuts are switched off:
+  the **2** (COLORS) and **3** (TILT) keys do nothing, and on a gamepad
+  **SELECT+A** and **SELECT+B** are just A and B, whoever is holding
+  SELECT. (Gen 3 has no COLORS key, so there it's TILT only.) A screen
+  that takes typed keys, or a key you're rebinding, still gets 2 and 3.
+  The OPTIONS menu's own TILT and COLORS rows still work, and the
+  shortcuts come back the moment it's OFF again.
 - A direction is held for 12 frames, so it takes a real step in the
   overworld. A, B, START and SELECT are held too, just for 2 frames instead
   -- long enough to register, short of the fastest interval.
@@ -184,6 +224,8 @@ in the overworld:
 **With thanks**
 
 - **Twitch Plays Pokémon**: the 2014 stream this recreates.
+- **ElvieBlooms**: [Recomp Achievements](https://github.com/ElvieBlooms/recomp_achievements),
+  whose provider API the TPP achievements plug into.
 - **ZyranCZ**: [autofire](https://github.com/ZyranCZ/autofire). Its use of
   the engine's tool-input API was the reference for how Praise Helix presses
   buttons.

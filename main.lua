@@ -15,7 +15,8 @@
 --   followers  copy one of your own inputs, a little late (in HELIX they
 --              pull from the same queue your 0.6 s commands come from)
 --   noise      any button the screen allows; the mix of directions to the
---              rest swings every 10 s between 8:2, 7:3 and 6:4
+--              rest swings every 10 s between 8:2, 7:3 and 6:4, and among
+--              the rest SELECT is weighted about 15% under A, B and START
 --   herders    repeat the last button the crowd sent
 --   trolls     START, or the griefer's favourite direction of the moment
 --
@@ -35,32 +36,107 @@
 -- Never two of its own presses at once: the next one waits for the last to
 -- finish (your own START+SELECT, below, is read apart from all of this).
 --
--- It starts once you are back in the overworld: turning it on in a menu
--- never sends chaos into that menu.  It goes nearly everywhere you can --
--- lib/context.lua has the short list of where it never presses (settings,
--- the Mod Manager, a mod's own START row, link play, the title), the one
--- button it never presses on RELEASE in the PC (A), and the two it never
--- presses on SAVE or the save screen's YES (A and START).  Every crowd
--- press, followers' included, goes through those rules.
+-- It is always OFF when the game starts, whatever was saved last time: it
+-- only runs once you turn it on in its OPTIONS, and only once you are back
+-- in the overworld with the menus closed -- turning it on in a menu never
+-- sends chaos into that menu.  From there it keeps going until you hold
+-- START+SELECT.
+--
+-- While it is on, the recomp's TILT and COLORS shortcuts are switched off:
+-- the 2 / 3 hotkeys do nothing, and on a gamepad SELECT+A / SELECT+B are
+-- just A and B.  (The OPTIONS menu's own TILT / COLORS rows still work.)  lib/context.lua has the short list of
+-- where it never presses, the one button it never presses on RELEASE (A),
+-- and the two it never presses on SAVE or the save screen's YES (A and
+-- START).  Every crowd press, followers' included, goes through those rules.
 --
 -- HOLD START+SELECT together for a quarter of a second to stop it, at any
--- speed, HELIX included: read from your raw buttons (keyboard, pad, or two
--- fingers on the touch screen), ahead of HELIX's queue.  PRAISE HELIX goes
--- back to OFF (saved) until you turn it on again.  The mod's own presses
--- never count.
+-- speed, HELIX included: read from your raw buttons, ahead of HELIX's queue.
+-- PRAISE HELIX goes back to OFF (saved).  The mod's own presses never count.
 --
 -- Presses go through mod.input, the engine's tool-input API: each one is
 -- this mod's own input source ("mod:praise_helix:N"), which is how a press
 -- of yours and a press of the mod's are always told apart.
 --
--- Low-end hardware: when OFF the hook does nothing but count; when ON a
--- frame costs a few table reads.  Screens are only looked at when a press
--- is due or the screen on top changes, and HELIX's input view is only in
--- place while HELIX is actually running.
+-- Structure.  A mod has no love.load / love.update / love.draw of its own:
+--   load    this file's top level (options, constants, pools)
+--   update  the "input.step" hook, once per fixed logic tick
+--   draw    nothing -- the mod renders nothing and keeps all logic in update
+-- Every timing constant is written in seconds and converted once, below, to
+-- logic ticks at the engine's fixed rate (ticks = seconds / dt, dt = 1/60):
+-- the engine steps input exactly once per logic tick, so counting ticks *is*
+-- the dt-scaled time, with no float drift between beats.
+--
+-- Performance (LuaJIT 2.1 / Lua 5.1 profile): no closures, tables or string
+-- concatenation are created per tick; press and event records are pooled;
+-- weighted draws walk precomputed cumulative arrays with numeric loops.
 
 local mod = ...
 
+-- ------- cached globals (locals are register-allocated under LuaJIT)
+
+local type, tostring, tonumber = type, tostring, tonumber
+local pcall, xpcall, error = pcall, xpcall, error
+local setmetatable, require = setmetatable, require
+local rawget, rawset = rawget, rawset
+local pairs, next = pairs, next
+local floor, max = math.floor, math.max
+local tremove = table.remove
+local find = string.find
+local traceback = (type(debug) == "table" and debug.traceback) or nil
+local loadChunk = loadstring or load            -- Lua 5.1 / LuaJIT first
+
+local okClear, tclear = pcall(require, "table.clear")      -- LuaJIT 2.1
+if not okClear or type(tclear) ~= "function" then
+  tclear = function(t) for k in pairs(t) do t[k] = nil end end
+end
+
+local random = (love and love.math and love.math.random) or math.random
+
 local V = { mod = mod }
+
+-- ------- logging: nothing is swallowed silently
+
+local function log(level, msg)
+  local l = mod.log
+  if type(l) == "table" and type(l[level]) == "function" then
+    pcall(l[level], l, "%s", msg)
+  end
+end
+V.log = log
+
+-- each distinct message once, so a fault that repeats every tick is
+-- reported, not spammed
+local logged = {}
+local function logOnce(level, msg)
+  msg = tostring(msg)
+  if logged[msg] then return end
+  logged[msg] = true
+  log(level, msg)
+end
+V.logOnce = logOnce
+
+-- structured errors: error({ code = ..., message = ... }), readable by
+-- anything that tostring()s them
+local ErrorMT = { __tostring = function(e)
+  return "praise_helix [" .. tostring(e.code) .. "] " .. tostring(e.message)
+end }
+local function fail(code, message)
+  error(setmetatable({ code = code, message = message }, ErrorMT), 0)
+end
+
+local function describe(err)
+  if type(err) == "table" then return tostring(err.message or err) end
+  return tostring(err)
+end
+
+-- ------- numbers
+
+-- multipliers and scaling factors are kept to two decimal places
+local function round2(x) return floor(x * 100 + 0.5) / 100 end
+
+-- the game runs a fixed 60 logic ticks a second
+local TICK_RATE = 60
+local function ticks(seconds) return floor(seconds * TICK_RATE + 0.5) end
 
 -- ------- which generation is this boot?
 
@@ -68,9 +144,10 @@ local function generation()
   local n = tonumber(mod.generation)
   if n == 1 or n == 2 or n == 3 then return n end
   local ok, GameVersion = pcall(require, "src.core.GameVersion")
-  if ok and GameVersion and type(GameVersion.generation) == "function" then
-    local g = GameVersion.generation()
-    if g == 2 or g == 3 then return g end
+  if ok and type(GameVersion) == "table" and type(GameVersion.generation) == "function" then
+    local okG, g = pcall(GameVersion.generation)
+    if okG and (g == 2 or g == 3) then return g end
+    if not okG then logOnce("warn", "praise_helix: GameVersion.generation failed: " .. describe(g)) end
   end
   return 1
 end
@@ -94,91 +171,114 @@ mod.options:define({
 
 function V.option(key, default)
   local ok, v = pcall(mod.options.get, mod.options, key)
-  if ok and v ~= nil then return v end
+  if not ok then
+    logOnce("warn", "praise_helix: reading option " .. tostring(key) .. " failed: " .. describe(v))
+    return default
+  end
+  if v ~= nil then return v end
   return default
 end
 
+-- ------- internal modules (lib/*.lua), loaded once and cached
+--
+-- A mod's files live in its own folder (or zip), out of package.path's
+-- reach, so they are read through mod:read and cached here the way
+-- require caches into package.loaded.
+
 local modules = {}
+
+-- nil, message on failure
+local function loadLib(name)
+  local path = "lib/" .. name .. ".lua"
+  local okRead, source = pcall(mod.read, mod, path)
+  if not okRead then return nil, "could not read " .. path .. ": " .. describe(source) end
+  if type(source) ~= "string" then return nil, path .. " is missing -- reinstall the mod" end
+  local chunk, err = loadChunk(source, "=praise_helix/" .. path)
+  if not chunk then return nil, path .. " did not compile: " .. tostring(err) end
+  local okRun, value = pcall(chunk, V)
+  if not okRun then return nil, path .. " failed to load: " .. describe(value) end
+  return value
+end
+
 function V.require(name)
   local hit = modules[name]
   if hit ~= nil then return hit end
-  local source = mod:read("lib/" .. name .. ".lua")
-  if not source then error("praise_helix: lib/" .. name .. ".lua is missing -- reinstall the mod", 0) end
-  local chunk, err = load(source, "=praise_helix/lib/" .. name)
-  if not chunk then error("praise_helix: lib/" .. name .. " did not compile: " .. tostring(err), 0) end
-  local value = chunk(V)
+  local value, err = loadLib(name)
+  if value == nil then fail("LIB_LOAD", err) end
   modules[name] = value
   return value
 end
 
 local Context = V.require("context")
 
--- ------- timing (the game runs a fixed 60 logic steps a second)
+-- ------- timing and shape of the crowd (all times in seconds)
 
 -- Per speed:
---   gap       the average steps between crowd presses (0.5 s / 0.22 s)
---   wander    how far the crowd's size swings each 10 s (rate x 1-w, 1, 1+w)
---   roles     who the crowd is, by share: followers / noise / herders / trolls
---   event     the chance that an event starts (EVENTS on), rolled every
---   eventEvery  steps (15 s on BRDJESUS, 10 s on HELIX)
---   queue     HELIX: your own buttons go through the 0.6 s queue
+--   gap         the average time between crowd presses
+--   wander      how far the crowd's size swings each 10 s (rate x 1-w, 1, 1+w)
+--   roles       who the crowd is, by share: followers / noise / herders / trolls
+--   event       the chance that an event starts (EVENTS on), rolled every
+--   eventEvery  ... this often
+--   queue       HELIX: your own buttons go through the 0.6 s queue
 local SPEEDS = {
-  brdjesus = { gap = 30, wander = 0.5, event = 0.25, eventEvery = 900,
+  brdjesus = { gap = ticks(0.5), wander = 0.5, event = 0.25, eventEvery = ticks(15),
     roles = { follow = 45, noise = 35, herd = 13, troll = 7 } },
-  -- HELIX's gap is set to 11 so that, with every button in play, presses
-  -- land about 0.22 s apart: a direction's 12-frame hold stretches the
-  -- busiest moments, and this makes up for it
-  helix = { gap = 11, wander = 0.6, event = 1 / 3, eventEvery = 600, queue = true,
+  -- HELIX's gap is 0.18 s so that, with every button in play, presses land
+  -- about 0.22 s apart: a direction's 12-frame hold stretches the busiest
+  -- moments, and this makes up for it
+  helix = { gap = ticks(0.18), wander = 0.6, event = 1 / 3, eventEvery = ticks(10), queue = true,
     roles = { follow = 40, noise = 40, herd = 11, troll = 9 } },
 }
 local ROLE_ORDER = { "follow", "noise", "herd", "troll" }
+local NROLES = #ROLE_ORDER
+
 -- HELIX: one of the player's own inputs gets through every 0.6 s
-local PLAYER_EVERY = 36
--- a direction is held this many steps: long enough that it takes one step
--- in the overworld (a one-tick tap only turns the player on the Game Boy
--- games), short of the fastest interval
-local HOLD = 12
--- A, B, START and SELECT are held this many steps instead: long enough to
--- register with the game (a single tick risked being too short), short
--- enough that it still reads as one press, not a hold of its own
-local HOLD_FACE = 2
--- START+SELECT must be held together this long to stop it (a quarter
--- second: a deliberate press, not a brush of the thumb)
-local STOP_HOLD = 15
--- every 10 s: the direction mix swings, the crowd re-sizes, an event may start
-local BEAT = 600
+local PLAYER_EVERY = ticks(0.6)
+-- a direction is held this long (12 frames): it takes one step in the
+-- overworld (a one-tick tap only turns the player on the Game Boy games),
+-- short of the fastest interval
+local HOLD = ticks(0.2)
+-- A, B, START and SELECT are held this long instead (2 frames): long enough
+-- to register, short enough that it still reads as one press
+local HOLD_FACE = ticks(0.033)
+-- START+SELECT must be held together this long to stop it
+local STOP_HOLD = ticks(0.25)
+-- every 10 s: the direction mix swings, the crowd re-sizes
+local BEAT = ticks(10)
 local MIX_EVERY = BEAT
 local MIXES = { 0.8, 0.7, 0.6 }
 local MIX_WEIGHTS = { 3, 4, 4 }          -- 8:2 a little less often
-local SPEED_RECHECK = 60                 -- the option is re-read once a second
+local SPEED_RECHECK = ticks(1)           -- the option is re-read once a second
 -- what the followers remember of you
 local MEMORY_SIZE = 8                    -- the last 8 inputs, oldest dropped
 local RUN_CAP = 2                        -- mashing one button counts twice
 -- events
 local RIOT_PRESSES = { 3, 6 }            -- START, START, START...
-local RIOT_GAP = 10                      -- steps between riot presses
+local RIOT_GAP = ticks(0.17)             -- 10 ticks between riot presses
 local STREAK_PRESSES = { 3, 5 }          -- one direction, again and again
-local LULL_STEPS = 240                   -- 4 s ...
+local LULL_STEPS = ticks(4)              -- 4 s ...
 local LULL_FACTOR = 3                    -- ... at a third of the rate
 
 local BUTTONS = { "up", "down", "left", "right", "a", "b", "start", "select" }
 local NBUTTONS = #BUTTONS
+local MOVES = { "up", "down", "left", "right" }
 
-local random = (love and love.math and love.math.random) or math.random
+-- How often the noise picks each non-direction button, relative to A.
+-- SELECT sits about 15% under A, B and START; START is pushed further
+-- ahead of it by the trolls and riots.
+local BUTTON_WEIGHTS = { a = 1, b = 1, start = 1, select = 0.85 }
 
-local function log(level, msg)
-  local l = mod.log
-  if type(l) == "table" and type(l[level]) == "function" then
-    pcall(l[level], l, "%s", msg)
-  end
-end
+local MIX_TOTAL = 0
+for i = 1, #MIX_WEIGHTS do MIX_TOTAL = MIX_TOTAL + MIX_WEIGHTS[i] end
 
 -- On a gamepad, holding SELECT and pressing A or B is the recomp's own
 -- shortcut for COLORS / TILT (src/core/Game.lua's padPressedBody): it reads
 -- Input:isDown("select") the instant a REAL A/B press arrives, and that
--- can't tell your hold from a press this mod made.  okGamepadMap guards the
--- one place that matters.
+-- can't tell your hold from a press this mod made.
 local okGamepadMap, GamepadMap = pcall(require, "src.core.GamepadMap")
+if not okGamepadMap then
+  logOnce("info", "praise_helix: GamepadMap unavailable, guarding every pad press: " .. describe(GamepadMap))
+end
 
 -- ------- turning it off (START+SELECT)
 
@@ -188,27 +288,29 @@ local okGamepadMap, GamepadMap = pcall(require, "src.core.GamepadMap")
 local function setSpeed(game, v)
   local id = mod.id
   local loader = game and game.mods
-  if type(loader) == "table" then
-    loader.modOptions = loader.modOptions or {}
-    loader.modOptions[id] = loader.modOptions[id] or {}
-    loader.modOptions[id].speed = v
-    local save = game.save
-    if type(save) == "table" and type(save.options) == "table" then
-      save.options.modOptions = save.options.modOptions or {}
-      save.options.modOptions[id] = save.options.modOptions[id] or {}
-      save.options.modOptions[id].speed = v
-    end
-    if type(game.writeOptions) == "function" then pcall(game.writeOptions, game) end
-    local events = loader.events
-    if type(events) == "table" and type(events.emit) == "function" then
-      pcall(events.emit, events, "mod.options_changed", { mod = id, key = "speed", value = v })
-    end
-    return true
+  if type(loader) ~= "table" then return false end
+  loader.modOptions = loader.modOptions or {}
+  loader.modOptions[id] = loader.modOptions[id] or {}
+  loader.modOptions[id].speed = v
+  local save = game.save
+  if type(save) == "table" and type(save.options) == "table" then
+    save.options.modOptions = save.options.modOptions or {}
+    save.options.modOptions[id] = save.options.modOptions[id] or {}
+    save.options.modOptions[id].speed = v
   end
-  return false
+  if type(game.writeOptions) == "function" then
+    local ok, err = pcall(game.writeOptions, game)
+    if not ok then log("warn", "praise_helix: could not write the options file: " .. describe(err)) end
+  end
+  local events = loader.events
+  if type(events) == "table" and type(events.emit) == "function" then
+    local ok, err = pcall(events.emit, events, "mod.options_changed", { mod = id, key = "speed", value = v })
+    if not ok then log("warn", "praise_helix: mod.options_changed failed: " .. describe(err)) end
+  end
+  return true
 end
 
--- ------- the driver
+-- ------- the driver's state
 
 local state = {
   speed = "off", cfg = nil, recheck = 0, tick = 0,
@@ -222,31 +324,55 @@ local state = {
   memory = {}, runBtn = nil, runLen = 0,
   ourEdge = {}, oursHeld = {}, lastQueued = {}, queued = {},
   view = false, hookTicked = false, missed = 0,
+  presses = 0,              -- every press this mod has started, numbered
+  booted = false,           -- the boot-time OFF has been applied
+  forcedValue = nil,        -- the stale speed a failed OFF left behind
 }
 
+-- pooled records: one per press slot, one for the running event
+local SLOTS = { "held", "playerHeld" }
+local FOR_KEY = { held = "heldFor", playerHeld = "playerHeldFor" }
+local SLOT_REC = { held = { btn = nil, token = nil, serial = 0 },
+  playerHeld = { btn = nil, token = nil, serial = 0 } }
+local EVENT_REC = { kind = nil, left = 0, btn = nil }
+
 local PREFIX = "mod:" .. tostring(mod.id) .. ":"
-local PREFIX_LEN = #PREFIX
 
 -- is anything but this mod holding `btn`?  (keyboard, pad, touch, another mod)
+-- input.sources[btn] is a set keyed by source name, so it is walked with
+-- next(); it holds a source or two, and find() makes no new strings.
 local function physical(input, btn)
   local src = input.sources
   src = src and src[btn]
   if not src then return false end
-  for source in pairs(src) do
-    if type(source) ~= "string" or source:sub(1, PREFIX_LEN) ~= PREFIX then return true end
+  local source = next(src)
+  while source ~= nil do
+    if type(source) ~= "string" or find(source, PREFIX, 1, true) ~= 1 then return true end
+    source = next(src, source)
   end
   return false
+end
+
+local function dropOurs(btn)
+  local held = state.oursHeld
+  local n = (held[btn] or 1) - 1
+  held[btn] = n > 0 and n or nil
+end
+
+local function releaseToken(token)
+  local ok, err = pcall(mod.input.release, mod.input, token)
+  if not ok then logOnce("warn", "praise_helix: mod.input.release failed: " .. describe(err)) end
 end
 
 local function let(slot)
   local h = state[slot]
   if h then
-    pcall(mod.input.release, mod.input, h.token)
-    local n = (state.oursHeld[h.btn] or 1) - 1
-    state.oursHeld[h.btn] = n > 0 and n or nil
+    releaseToken(h.token)
+    dropOurs(h.btn)
+    h.token = nil
     state[slot] = nil
   end
-  state[slot .. "For"] = 0
+  state[FOR_KEY[slot]] = 0
 end
 
 local function release()
@@ -256,18 +382,23 @@ end
 
 local function pressInto(slot, game, btn)
   local ok, token = pcall(mod.input.press, mod.input, game, btn)
-  if ok and token then
-    state[slot] = { btn = btn, token = token }
-    state[slot .. "For"] = 0
-    state.ourEdge[btn] = state.tick
-    state.oursHeld[btn] = (state.oursHeld[btn] or 0) + 1
-    return true
+  if not ok then
+    logOnce("warn", "praise_helix: mod.input.press failed: " .. describe(token))
+    return false
   end
-  return false
+  if not token then return false end
+  local rec = SLOT_REC[slot]
+  state.presses = state.presses + 1
+  rec.btn, rec.token, rec.serial = btn, token, state.presses
+  state[slot] = rec
+  state[FOR_KEY[slot]] = 0
+  state.ourEdge[btn] = state.tick
+  state.oursHeld[btn] = (state.oursHeld[btn] or 0) + 1
+  return true
 end
 
--- The d-pad is held for HOLD steps (so a direction takes a real step in
--- the overworld); A, B, START and SELECT for the shorter HOLD_FACE instead.
+-- The d-pad is held for HOLD (so a direction takes a real step in the
+-- overworld); A, B, START and SELECT for the shorter HOLD_FACE instead.
 local HOLD_BUTTONS = { up = true, down = true, left = true, right = true }
 local function holdFor(btn) return HOLD_BUTTONS[btn] and HOLD or HOLD_FACE end
 
@@ -275,51 +406,75 @@ local function holdFor(btn) return HOLD_BUTTONS[btn] and HOLD or HOLD_FACE end
 -- the button that completes it (you holding three of them while the mod
 -- happens to press the fourth would reset the game).
 local CHORD = { a = true, b = true, start = true, select = true }
+local CHORD_LIST = { "a", "b", "start", "select" }
 local function completesChord(input, btn)
   if not CHORD[btn] then return false end
   local st = input.state
   if type(st) ~= "table" then return false end
-  for b in pairs(CHORD) do
+  for i = 1, #CHORD_LIST do
+    local b = CHORD_LIST[i]
     if b ~= btn and not st[b] then return false end
   end
   return true
 end
 
--- per allowed-set, its directions and its other buttons, built once
+-- ------- weighted draws, prepared once per table
+
+-- per allowed-set: its directions, its other buttons and their cumulative
+-- weights (allowed-sets are fixed tables from lib/context.lua)
 local groups = setmetatable({}, { __mode = "k" })
 local function groupsOf(allowed)
   local g = groups[allowed]
   if not g then
-    local moves, others = {}, {}
+    local moves, others, cum, total = {}, {}, {}, 0
     for i = 1, NBUTTONS do
       local b = BUTTONS[i]
       if allowed[b] then
-        if i <= 4 then moves[#moves + 1] = b else others[#others + 1] = b end
+        if HOLD_BUTTONS[b] then
+          moves[#moves + 1] = b
+        else
+          others[#others + 1] = b
+          total = round2(total + (BUTTON_WEIGHTS[b] or 1))
+          cum[#cum + 1] = total
+        end
       end
     end
-    g = { moves, others }
+    g = { moves = moves, others = others, cum = cum, total = total }
     groups[allowed] = g
   end
   return g
 end
 
+local function pickOther(g)
+  local others, cum = g.others, g.cum
+  local n = #others
+  if n == 0 then return nil end
+  local r = random() * g.total
+  for i = 1, n do
+    if r < cum[i] then return others[i] end
+  end
+  return others[n]
+end
+
+local function pickMove(g)
+  local moves = g.moves
+  local n = #moves
+  if n == 0 then return nil end
+  return moves[random(1, n)]
+end
+
 local function pick(allowed, share)
   local g = groupsOf(allowed)
-  local moves, others = g[1], g[2]
-  local group
-  if #moves > 0 and #others > 0 then
-    group = (random() < (share or state.mix)) and moves or others
-  else
-    group = (#moves > 0) and moves or others
+  if #g.moves > 0 and #g.others > 0 then
+    if random() < (share or state.mix) then return pickMove(g) end
+    return pickOther(g)
   end
-  if #group == 0 then return nil end
-  return group[random(1, #group)]
+  if #g.moves > 0 then return pickMove(g) end
+  return pickOther(g)
 end
 
 local function newMix()
-  local total = 0
-  for i = 1, #MIX_WEIGHTS do total = total + MIX_WEIGHTS[i] end
-  local r = random() * total
+  local r = random() * MIX_TOTAL
   for i = 1, #MIXES do
     r = r - MIX_WEIGHTS[i]
     if r < 0 then return MIXES[i] end
@@ -327,24 +482,36 @@ local function newMix()
   return MIXES[#MIXES]
 end
 
+-- per roles table: cumulative shares, with and without the followers
+-- (roles tables are treated as immutable: replace one to change it)
+local roleCum = setmetatable({}, { __mode = "k" })
+local function rolesOf(roles)
+  local c = roleCum[roles]
+  if not c then
+    local all, rest, tAll, tRest = {}, {}, 0, 0
+    for i = 1, NROLES do
+      local k = ROLE_ORDER[i]
+      local w = roles[k] or 0
+      tAll = tAll + w
+      if k ~= "follow" then tRest = tRest + w end
+      all[i], rest[i] = tAll, tRest
+    end
+    c = { all = all, rest = rest, totalAll = tAll, totalRest = tRest }
+    roleCum[roles] = c
+  end
+  return c
+end
+
 -- ------- the crowd
 
 -- who presses next: a role drawn by share; skipFollow leaves the followers
 -- out (nothing of yours to copy) and shares the rest out by weight
 local function pickRole(cfg, skipFollow)
-  local roles = cfg.roles
-  local total = 0
-  for i = 1, #ROLE_ORDER do
-    local k = ROLE_ORDER[i]
-    if not (skipFollow and k == "follow") then total = total + roles[k] end
-  end
-  local r = random() * total
-  for i = 1, #ROLE_ORDER do
-    local k = ROLE_ORDER[i]
-    if not (skipFollow and k == "follow") then
-      r = r - roles[k]
-      if r < 0 then return k end
-    end
+  local c = rolesOf(cfg.roles)
+  local cum = skipFollow and c.rest or c.all
+  local r = random() * (skipFollow and c.totalRest or c.totalAll)
+  for i = 1, NROLES do
+    if r < cum[i] then return ROLE_ORDER[i] end
   end
   return "noise"
 end
@@ -353,24 +520,29 @@ end
 local function newCrowd(cfg)
   local w = cfg.wander
   local k = random(1, 3)
-  return (k == 1 and 1 - w) or (k == 2 and 1) or (1 + w)
+  if k == 1 then return round2(1 - w) end
+  if k == 2 then return 1 end
+  return round2(1 + w)
 end
-
-local MOVES = { "up", "down", "left", "right" }
 
 local function startEvent(kind)
   if kind == "lull" then
     state.lullLeft = LULL_STEPS
-  elseif kind == "riot" then
-    state.event = { kind = "riot", left = random(RIOT_PRESSES[1], RIOT_PRESSES[2]) }
-  elseif kind == "streak" then
-    state.event = { kind = "streak", left = random(STREAK_PRESSES[1], STREAK_PRESSES[2]) }
+    return
   end
+  local range = (kind == "riot" and RIOT_PRESSES) or (kind == "streak" and STREAK_PRESSES) or nil
+  if not range then
+    logOnce("warn", "praise_helix: unknown event kind " .. tostring(kind))
+    return
+  end
+  local ev = EVENT_REC
+  ev.kind, ev.left, ev.btn = kind, random(range[1], range[2]), nil
+  state.event = ev
 end
 
 local EVENT_KINDS = { "riot", "lull", "streak" }
 
--- the 10-second beat: the mix, the crowd's size, the griefer, maybe an event
+-- the 10-second beat: the mix, the crowd's size, the griefer
 local function onBeat(cfg)
   state.owed = 0
   state.mix = newMix()
@@ -386,26 +558,23 @@ local function onEventBeat(cfg)
   end
 end
 
--- steps until the next crowd press (after one of `btn`, or none)
+-- ticks until the next crowd press (after one of `btn`, or none)
 -- A press can't start until the last one is let go, so a gap is never
--- shorter than the last press's hold (13 steps after a direction).  At
--- HELIX's 0.2 s that floor is above the average itself; the steps lost to it
--- are owed and taken off the next gaps (down to their own floor), so short
--- gaps after A/B/START/SELECT win it back and the rate still averages out.
--- What's owed is wiped every 10 s, so a busy stretch never borrows from a
--- quiet one.
+-- shorter than the last press's hold (13 ticks after a direction).  At
+-- HELIX's 0.18 s that floor is above the average itself; the ticks lost to
+-- it are owed and taken off the next gaps (down to their own floor), so
+-- short gaps after A/B/START/SELECT win it back and the rate still averages
+-- out.  What's owed is wiped every 10 s, so a busy stretch never borrows
+-- from a quiet one.
 local function nextGap(cfg, btn)
   local min = (btn and holdFor(btn) or 0) + 1
-  if state.event and state.event.kind == "riot" then
-    return math.max(RIOT_GAP, min)
-  end
-  -- the crowd's size scales the rate (a busier crowd presses more often),
-  -- so the gaps still average out to the speed over the busy and quiet
-  -- stretches alike
+  local ev = state.event
+  if ev and ev.kind == "riot" then return max(RIOT_GAP, min) end
+  -- the crowd's size scales the rate, so the gaps average out to the speed
   local g = cfg.gap / state.crowd * (0.5 + random())
   if state.lullLeft > 0 then g = g * LULL_FACTOR end
   g = g - state.owed
-  local rounded = math.floor(g + 0.5)
+  local rounded = floor(g + 0.5)
   if rounded < min then
     state.owed = min - g
     return min
@@ -416,8 +585,7 @@ end
 
 -- the followers' memory of you
 local function forget()
-  local m = state.memory
-  for i = #m, 1, -1 do m[i] = nil end
+  tclear(state.memory)
   state.runBtn, state.runLen = nil, 0
 end
 
@@ -434,7 +602,7 @@ local function remember(input, b)
     state.runBtn, state.runLen = b, 1
   end
   local m = state.memory
-  if #m >= MEMORY_SIZE then table.remove(m, 1) end
+  if #m >= MEMORY_SIZE then tremove(m, 1) end
   m[#m + 1] = b
 end
 
@@ -445,7 +613,7 @@ local function takeMemory(allowed, input)
   for i = 1, #m do
     local b = m[i]
     if allowed[b] and not completesChord(input, b) then
-      table.remove(m, i)
+      tremove(m, i)
       return b
     end
   end
@@ -476,12 +644,12 @@ end
 -- every screen of all three generations reads buttons through -- answer
 -- from this mod's own presses only.  The player's buttons are collected
 -- raw and one is fed back in every 0.6 seconds.  The view is only in place
--- while HELIX is running (off, paused, any other speed: the engine's own
--- functions, untouched), and it takes itself out if this mod stops
+-- while HELIX is running, and it takes itself out if this mod stops
 -- stepping for any reason: Input:step notices two steps with no tick from
--- the hook below.
+-- the hook below.  (The view's functions are built once per install, never
+-- per tick.)
 
-local saved = nil   -- { input, isDown, wasPressed, isTouchDown, step }
+local saved = nil   -- { input, isDown, wasPressed, isTouchDown, step, my* }
 
 local function removeView()
   state.view = false
@@ -504,6 +672,7 @@ local function installView(input)
     input.isDown, input.wasPressed, input.isTouchDown, input.step
   if type(realDown) ~= "function" or type(realPressed) ~= "function"
       or type(realStep) ~= "function" then
+    logOnce("warn", "praise_helix: this engine's Input has no isDown/wasPressed/step to wrap; HELIX's queue is off")
     return
   end
   local oursHeld, ourEdge = state.oursHeld, state.ourEdge
@@ -560,9 +729,10 @@ local function recordPlayer(input)
   local pressed = input.pressed
   if pressed then
     local prev = state.tick - 1
+    local ourEdge = state.ourEdge
     for i = 1, NBUTTONS do
       local b = BUTTONS[i]
-      if pressed[b] and not last[b] and state.ourEdge[b] ~= prev then remember(input, b) end
+      if pressed[b] and not last[b] and ourEdge[b] ~= prev then remember(input, b) end
     end
   end
   state.queued, state.lastQueued = last, queued
@@ -582,13 +752,33 @@ end
 local function stop(game)
   disarm()
   state.stopFor = 0
-  if not setSpeed(game, "off") then state.forcedOff = true end
+  if not setSpeed(game, "off") then state.forcedOff, state.forcedValue = true, state.speed end
   state.speed, state.cfg = "off", nil
   log("info", "START+SELECT held: Praise Helix turned OFF")
 end
 
+-- Always OFF at boot: a speed saved from last time is set back to OFF
+-- before the first tick can use it, so it only ever runs after you turn it
+-- on in OPTIONS this session.
+local function bootOff(game)
+  state.booted = true
+  local v = V.option("speed", "off")
+  state.speed, state.cfg = "off", nil
+  state.recheck = SPEED_RECHECK
+  if v == "off" then return end
+  if setSpeed(game, "off") then
+    log("info", "Praise Helix starts OFF; turn it on in its OPTIONS")
+  else
+    -- the option could not be written: hold it OFF until it is changed
+    state.forcedOff, state.forcedValue = true, v
+    logOnce("warn", "praise_helix: could not reset the saved speed to OFF; holding it OFF")
+  end
+end
+
 local function readSpeed()
   local v = V.option("speed", "off")
+  -- a held OFF lifts once the option really changes
+  if state.forcedOff and v ~= state.forcedValue then state.forcedOff, state.forcedValue = false, nil end
   if v ~= state.speed then
     state.speed = v
     disarm()          -- any change waits for the overworld again
@@ -597,9 +787,85 @@ local function readSpeed()
   state.cfg = (not state.forcedOff) and SPEEDS[v] or nil
 end
 
+-- the oldest of your queued inputs, or the button you are holding
+local function nextCommand(input)
+  local cmd = tremove(state.memory, 1)
+  if cmd then return cmd end
+  for i = 1, NBUTTONS do
+    local b = BUTTONS[i]
+    if physical(input, b) then return b end
+  end
+  return nil
+end
+
+-- HELIX: the player's own queue
+local function stepQueue(game, input)
+  if not state.view then installView(input) end
+  local ph = state.playerHeld
+  if ph then
+    state.playerHeldFor = state.playerHeldFor + 1
+    if state.playerHeldFor >= holdFor(ph.btn) then let("playerHeld") end
+  end
+  state.playerTimer = state.playerTimer + 1
+  -- never a second press while one is still going: our own presses never
+  -- overlap each other, the crowd's included
+  if state.playerTimer < PLAYER_EVERY or state.playerHeld or state.held or state.stopFor ~= 0 then
+    return
+  end
+  state.playerTimer = 0
+  local cmd = nextCommand(input)
+  -- the player's own command: theirs to steer, so it is not limited
+  if cmd and not completesChord(input, cmd) then pressInto("playerHeld", game, cmd) end
+end
+
+-- the button an event presses now (nil: nothing allowed); counts it down
+local function eventButton(ev, allowed)
+  ev.left = ev.left - 1
+  if ev.left <= 0 then state.event = nil end
+  if not allowed then return nil end
+  if ev.kind == "riot" then
+    return allowed.start and "start" or nil
+  end
+  if not ev.btn then ev.btn = pickMove(groupsOf(allowed)) end
+  local b = ev.btn
+  return (b and allowed[b]) and b or nil
+end
+
+local function stepCrowd(game, input, cfg)
+  local held = state.held
+  if held then
+    state.heldFor = state.heldFor + 1
+    if state.heldFor >= holdFor(held.btn) or completesChord(input, held.btn) then let("held") end
+  end
+  state.timer = state.timer + 1
+  -- never a second press while one is still going (yours in HELIX's queue
+  -- included)
+  if state.timer < state.gap or state.held or state.playerHeld then return end
+  state.timer = 0
+  -- while you are holding the off switch, nothing new is pressed
+  if state.stopFor > 0 then
+    state.gap = nextGap(cfg, nil)
+    return
+  end
+  local allowed = Context.allowed(game)
+  local btn
+  local ev = state.event
+  if ev then
+    btn = eventButton(ev, allowed)
+  elseif allowed then
+    btn = crowdButton(cfg, allowed, input)
+  end
+  if btn and allowed and not completesChord(input, btn) and pressInto("held", game, btn) then
+    state.lastSent = btn
+  end
+  -- (an event's riot gaps run from here too)
+  state.gap = nextGap(cfg, btn)
+end
+
 local function step(game)
   local input = game and game.input
   if type(input) ~= "table" then return end
+  if not state.booted then bootOff(game) return end
 
   -- OFF: count down to the once-a-second option check, nothing else
   state.recheck = state.recheck - 1
@@ -654,7 +920,7 @@ local function step(game)
     state.gap = nextGap(cfg, nil)
   end
 
-  -- the 10-second beat
+  -- the 10-second beat, and the event roll on its own beat
   state.beat = state.beat + 1
   if state.beat >= BEAT then state.beat = 0; onBeat(cfg) end
   state.eventBeat = state.eventBeat + 1
@@ -664,83 +930,59 @@ local function step(game)
   -- your own presses, for the followers
   recordPlayer(input)
 
-  -- HELIX: the player's queue
   if cfg.queue then
-    if not state.view then installView(input) end
-    if state.playerHeld then
-      state.playerHeldFor = state.playerHeldFor + 1
-      if state.playerHeldFor >= holdFor(state.playerHeld.btn) then let("playerHeld") end
-    end
-    state.playerTimer = state.playerTimer + 1
-    -- never a second press while one is still going: our own presses never
-    -- overlap each other, the chaos's included, only your own START+SELECT
-    -- is read apart from all of this (see above)
-    if state.playerTimer >= PLAYER_EVERY and not state.playerHeld and not state.held
-        and state.stopFor == 0 then
-      state.playerTimer = 0
-      -- the oldest of your inputs still waiting (the followers draw from
-      -- the same queue), or the button you are holding
-      local cmd = table.remove(state.memory, 1)
-      if not cmd then
-        for i = 1, NBUTTONS do
-          if physical(input, BUTTONS[i]) then cmd = BUTTONS[i] break end
-        end
-      end
-      -- the player's own command: theirs to steer, so it is not limited
-      if cmd and not completesChord(input, cmd) then pressInto("playerHeld", game, cmd) end
-    end
+    stepQueue(game, input)
   elseif saved then
     removeView()
     let("playerHeld")
     state.playerTimer = 0
   end
 
-  -- the crowd
-  local held = state.held
-  if held then
-    state.heldFor = state.heldFor + 1
-    if state.heldFor >= holdFor(held.btn) or completesChord(input, held.btn) then let("held") end
-  end
-  state.timer = state.timer + 1
-  -- never a second press while one is still going (yours in HELIX's queue
-  -- included)
-  if state.timer < state.gap or state.held or state.playerHeld then return end
-  state.timer = 0
-  -- while you are holding the off switch, nothing new is pressed (START+
-  -- SELECT is half of the soft-reset chord; the rest stays yours)
-  if state.stopFor > 0 then state.gap = nextGap(cfg, nil) return end
-  local allowed = Context.allowed(game)
-  local btn
-  local ev = state.event
-  if ev then
-    ev.left = ev.left - 1
-    if ev.left <= 0 then state.event = nil end
-    if ev.kind == "riot" then
-      btn = allowed and allowed.start and "start" or nil
-    else
-      if not ev.btn and allowed then
-        local moves = groupsOf(allowed)[1]
-        if #moves > 0 then ev.btn = moves[random(1, #moves)] end
-      end
-      btn = ev.btn and allowed and allowed[ev.btn] and ev.btn or nil
-    end
-  elseif allowed then
-    btn = crowdButton(cfg, allowed, input)
-  end
-  if btn and allowed and not completesChord(input, btn) and pressInto("held", game, btn) then
-    state.lastSent = btn
-  end
-  -- (an event's riot gaps run from here too)
-  state.gap = nextGap(cfg, btn)
+  stepCrowd(game, input, cfg)
 end
 
-mod.hooks:wrap("input.step", function(next, game, dt)
-  local ok, err = pcall(step, game)
-  if not ok then
-    log("warn", tostring(err))
-    pcall(disarm)
+-- ------- TPP achievements (only when Recomp Achievements is installed)
+
+V.physical, V.BUTTONS = physical, BUTTONS
+local okAch, Ach = pcall(V.require, "achievements")
+if not okAch then
+  log("warn", "praise_helix: achievements disabled: " .. describe(Ach))
+  Ach = nil
+elseif type(Ach) ~= "table" or not Ach.active then
+  Ach = nil
+end
+
+-- ------- hooks
+
+-- the stack trace goes with the message, so a fault can be found
+local function onError(err)
+  local msg = describe(err)
+  if traceback then return traceback(msg, 2) end
+  return msg
+end
+
+-- xpcall takes no extra arguments in Lua 5.1, so the game is handed over
+-- through an upvalue rather than a fresh closure every tick
+local stepGame = nil
+local function runStep() return step(stepGame) end
+local function runObserve() return Ach.observe(stepGame) end
+
+mod.hooks:wrap("input.step", function(nextStep, game, dt)
+  stepGame = game
+  -- the achievements look first: before this tick's presses, so the A the
+  -- game just acted on is still the one wasPressed reports
+  if Ach then
+    local okO, errO = xpcall(runObserve, onError)
+    if not okO then logOnce("warn", "praise_helix: achievements: " .. tostring(errO)) end
   end
-  return next(game, dt)
+  local ok, err = xpcall(runStep, onError)
+  stepGame = nil
+  if not ok then
+    logOnce("warn", "praise_helix: step failed, chaos paused: " .. tostring(err))
+    local okD, errD = pcall(disarm)
+    if not okD then logOnce("error", "praise_helix: could not disarm: " .. describe(errD)) end
+  end
+  return nextStep(game, dt)
 end)
 
 -- Never let our own held SELECT -- the chaos, or your own command echoed
@@ -748,31 +990,41 @@ end)
 -- (TILT) shortcut on a button you pressed for an ordinary reason.  Our
 -- SELECT steps aside for just that one real press and comes straight back
 -- after, so your own SELECT, genuinely held, still works as it always did.
--- SELECT is genuinely held for HOLD_FACE steps (0.13.1), so this is load-
--- bearing, not a backstop: that short window is exactly when a real press
--- could otherwise land on top of ours.
+-- SELECT is genuinely held for HOLD_FACE ticks, so this is load-bearing:
+-- that short window is exactly when a real press could land on ours.
+local LIFTED = {}                    -- pooled: the slots lifted this press
+
 local function liftOurSelect()
-  local lifted
-  for _, slot in ipairs({ "held", "playerHeld" }) do
+  local n = 0
+  for i = 1, #SLOTS do
+    local slot = SLOTS[i]
     local h = state[slot]
     if h and h.btn == "select" then
-      pcall(mod.input.release, mod.input, h.token)
-      lifted = lifted or {}
-      lifted[#lifted + 1] = slot
+      releaseToken(h.token)
+      n = n + 1
+      LIFTED[n] = slot
     end
   end
-  return lifted
+  return n
 end
 
-local function restoreOurSelect(game, lifted)
-  if not lifted then return end
-  for _, slot in ipairs(lifted) do
+local function restoreOurSelect(game, n)
+  for i = 1, n do
+    local slot = LIFTED[i]
+    LIFTED[i] = nil
+    local rec = state[slot]
     local ok, token = pcall(mod.input.press, mod.input, game, "select")
-    if ok and token then
-      state[slot] = { btn = "select", token = token }
+    if ok and token and rec then
+      rec.token = token
     else
+      if not ok then logOnce("warn", "praise_helix: could not restore SELECT: " .. describe(token)) end
+      -- it could not come back: let it go for good, ledger included
+      if rec then
+        dropOurs("select")
+        rec.token = nil
+      end
       state[slot] = nil
-      state[slot .. "For"] = 0
+      state[FOR_KEY[slot]] = 0
     end
   end
 end
@@ -783,38 +1035,141 @@ end
 local function chordCapable(button)
   if not okGamepadMap then return true end
   local ok, digit = pcall(GamepadMap.displayChordDigit, button)
-  return ok and digit ~= nil
+  if not ok then
+    logOnce("warn", "praise_helix: GamepadMap.displayChordDigit failed: " .. describe(digit))
+    return true
+  end
+  return digit ~= nil
 end
 
-mod.hooks:wrap("input.gamepad", function(next, game, ctx)
+-- ------- TILT and COLORS are off while it runs
+--
+-- The recomp's display ladder: "2" cycles COLORS (Gen 1) / COLOR (Gen 2),
+-- "3" cycles TILT (all three; Gen 3 has no COLORS key).  On a gamepad,
+-- SELECT+A / SELECT+B send that same "2" / "3" (GamepadMap.displayChordDigit).
+-- While PRAISE HELIX is on:
+--   keyboard  the 2 / 3 hotkey is swallowed, only where the game would have
+--             read it as the hotkey (a screen that owns the keyboard, a key
+--             capture or a bound key still gets it)
+--   gamepad   the chord is skipped and the A / B press goes on to the game
+--             as the plain button it is, exactly as with SELECT up
+
+local DISPLAY_DIGIT = { ["2"] = true, ["3"] = true }
+local okInputMod, InputMod = pcall(require, "src.core.Input")
+if not okInputMod or type(InputMod) ~= "table" then InputMod = nil end
+
+local function hotkeyOf(key)
+  local hk = InputMod and InputMod.hotkeyKey
+  if type(hk) ~= "function" then return key end
+  local ok, v = pcall(hk, key)
+  if not ok then
+    logOnce("warn", "praise_helix: Input.hotkeyKey failed: " .. describe(v))
+    return key
+  end
+  return v
+end
+
+-- would this key press reach the game's TILT / COLORS hotkey?
+local function isDisplayHotkey(game, key)
+  local hk = hotkeyOf(key)
+  local gen = V.generation
+  if gen == 3 then
+    if hk ~= "3" then return false end
+    local input = game.input
+    if type(input) == "table" and (input.captureArmed
+        or (type(input.keyBindings) == "table" and input.keyBindings[key] ~= nil)) then
+      return false
+    end
+    return true
+  end
+  if not DISPLAY_DIGIT[hk] then return false end
+  if gen == 1 then
+    -- Red/Blue/Yellow hand the key to the screen on top first
+    local stack = game.stack
+    local top = type(stack) == "table" and type(stack.top) == "function" and stack:top()
+    if type(top) == "table" and top.onKeyPressed then return false end
+  end
+  return true
+end
+
+mod.hooks:wrap("input.key", function(nextKey, game, ctx)
+  if state.cfg and type(ctx) == "table" and ctx.phase == "pressed" and type(game) == "table"
+      and isDisplayHotkey(game, ctx.key) then
+    return                           -- TILT / COLORS: off while it runs
+  end
+  return nextKey(game, ctx)
+end)
+
+-- The gamepad chord.  Gen 1 and 2 turn it into self:keypressed(digit),
+-- Gen 3 into self:_hotkey(digit); for the one pad press, that method is
+-- stood in for on the game object, and put back straight after.
+local CHORD_METHOD = (V.generation == 3) and "_hotkey" or "keypressed"
+local padCtx, padReal = nil, nil
+
+local function bypassChord(self, key)
+  if DISPLAY_DIGIT[key] and padCtx then
+    if CHORD_METHOD == "_hotkey" then return false end   -- Gen 3 goes on to the button
+    -- Gen 1/2: the one thing padPressedBody does after the chord
+    local input = InputMod or self.input
+    if type(input) == "table" and type(input.gamepadpressed) == "function" then
+      input:gamepadpressed(padCtx.joystick, padCtx.button)
+    end
+    return
+  end
+  return padReal(self, key)
+end
+
+local function displayChordButton(button)
+  if not okGamepadMap then return false end
+  local ok, digit = pcall(GamepadMap.displayChordDigit, button)
+  return ok and DISPLAY_DIGIT[digit] == true
+end
+
+-- nextPad with the chord stood in for (Gen 1-3) when it could fire
+local function padThrough(nextPad, game, ctx)
+  if not (state.cfg and type(game) == "table" and displayChordButton(ctx.button)) then
+    return pcall(nextPad, game, ctx)
+  end
+  local real = game[CHORD_METHOD]
+  if type(real) ~= "function" then return pcall(nextPad, game, ctx) end
+  local own = rawget(game, CHORD_METHOD)
+  padCtx, padReal = ctx, real
+  rawset(game, CHORD_METHOD, bypassChord)
+  local ok, a, b, c = pcall(nextPad, game, ctx)
+  rawset(game, CHORD_METHOD, own)
+  padCtx, padReal = nil, nil
+  return ok, a, b, c
+end
+
+mod.hooks:wrap("input.gamepad", function(nextPad, game, ctx)
   if type(ctx) == "table" and ctx.phase == "pressed" and chordCapable(ctx.button) then
-    local lifted = liftOurSelect()
-    local ok, a, b, c = pcall(next, game, ctx)
-    restoreOurSelect(game, lifted)
+    local n = liftOurSelect()
+    local ok, a, b, c = padThrough(nextPad, game, ctx)
+    restoreOurSelect(game, n)
     if not ok then error(a, 0) end
     return a, b, c
   end
-  return next(game, ctx)
+  return nextPad(game, ctx)
 end)
 
 mod.events:on("mod.options_changed", function(ev)
   if type(ev) == "table" and ev.mod == mod.id and ev.key == "speed" then
-    if ev.value ~= "off" then state.forcedOff = false end
+    if ev.value ~= "off" then state.forcedOff, state.forcedValue = false, nil end
     state.recheck = 0          -- read on the next step
   end
 end)
 
-readSpeed()
-
-mod.exports.version = "1.0"
+mod.exports.version = "1.11"
 mod.exports._internal = { V = V, context = Context, state = state, step = step,
   setSpeed = setSpeed, SPEEDS = SPEEDS, HOLD = HOLD, PLAYER_EVERY = PLAYER_EVERY,
   STOP_HOLD = STOP_HOLD, MIX_EVERY = MIX_EVERY, BEAT = BEAT, MIXES = MIXES,
   MIX_WEIGHTS = MIX_WEIGHTS, MEMORY_SIZE = MEMORY_SIZE, RUN_CAP = RUN_CAP,
   RIOT_PRESSES = RIOT_PRESSES, RIOT_GAP = RIOT_GAP, STREAK_PRESSES = STREAK_PRESSES,
-  LULL_STEPS = LULL_STEPS, LULL_FACTOR = LULL_FACTOR,
+  LULL_STEPS = LULL_STEPS, LULL_FACTOR = LULL_FACTOR, BUTTON_WEIGHTS = BUTTON_WEIGHTS,
+  TICK_RATE = TICK_RATE, ticks = ticks, round2 = round2,
   pick = pick, newMix = newMix, pickRole = pickRole, newCrowd = newCrowd,
-  startEvent = startEvent, onBeat = onBeat, onEventBeat = onEventBeat, nextGap = nextGap, crowdButton = crowdButton,
-  hintRow = hintRow, HOLD_BUTTONS = HOLD_BUTTONS,
+  startEvent = startEvent, onBeat = onBeat, onEventBeat = onEventBeat, nextGap = nextGap,
+  crowdButton = crowdButton, hintRow = hintRow, HOLD_BUTTONS = HOLD_BUTTONS,
   HOLD_FACE = HOLD_FACE, holdFor = holdFor, pressInto = pressInto, let = let,
+  isDisplayHotkey = isDisplayHotkey, bootOff = bootOff, achievements = Ach,
   viewInstalled = function() return saved ~= nil end }

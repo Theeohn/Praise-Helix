@@ -3,6 +3,56 @@
 Format: [keep a changelog](https://keepachangelog.com/en/1.1.0/).
 Version headings match `manifest.json`'s `version`.
 
+## [1.11] - 2026-11-30
+
+### Added
+
+- TPP lore achievements for Recomp Achievements
+  (github.com/ElvieBlooms/recomp_achievements), when it is installed:
+  40 in all, under a PRAISE HELIX tab. Each of the 11 games gets its own
+  run's set: TPP Red (Red / Blue / Yellow), TPP Crystal (Gold / Silver /
+  Crystal), TPP Emerald (Ruby / Sapphire / Emerald), TPP FireRed
+  (FireRed / LeafGreen), with Mr. Giovanni's Wild Ride on all five Kanto
+  games, plus 18 universal ones on every game (Bloody Sunday, 12
+  releases, and The PC Demands Blood, 25, among them). Floor Tile
+  Madness counts spinner and arrow tiles only. Without Recomp Achievements, nothing
+  changes and nothing extra runs.
+- `recomp_achievements` is an optional dependency, so it loads first when
+  it's there.
+
+## [1.1] - 2026-11-29
+
+### Changed
+
+- Always OFF at boot: a speed saved from last time is set back to OFF
+  before anything is pressed. It only runs after you turn it on in its
+  OPTIONS, and then only once you've left the menus for the overworld.
+- SELECT is pressed less: the noise picks SELECT about 15% less often
+  than each of A, B and START, so the crowd's SELECT now sits below A and
+  B, and well below START.
+- TILT and COLORS are switched off while PRAISE HELIX is on: the 2 / 3
+  hotkeys do nothing, and on a gamepad SELECT+A / SELECT+B are plain A and
+  B, on all three generations. The OPTIONS menu rows still work.
+- Cleaned up for LuaJIT 2.1 / Lua 5.1: globals cached as locals, press and
+  event records pooled, weighted draws precomputed, no closures, tables or
+  string concatenation per tick, `table.clear` for the followers' memory,
+  `loadstring` for the lib loader. Timings are written in seconds and
+  converted once to logic ticks; crowd multipliers are kept to two
+  decimals.
+- Errors are never swallowed: every failed engine call is logged (once
+  per message), the step runs under `xpcall` with a stack trace, and a
+  missing or broken `lib/` file raises a structured error.
+- A screen change the mod can't read now pauses the chaos rather than
+  carrying on.
+
+### Fixed
+
+- If SELECT couldn't be pressed again after stepping aside for a real pad
+  press, the mod's own record still counted it as held, so HELIX could
+  report SELECT as down. It's now let go properly.
+- Test suite: the final teardown ticked an undefined `game`; unused
+  variables removed; it now lints clean with the new `.luacheckrc`.
+
 ## [1.0] - 2026-11-26
 
 ### Changed
