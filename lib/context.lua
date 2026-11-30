@@ -38,14 +38,27 @@
 --
 -- Everything here is read only when a press is about to happen, or when
 -- the screen on top changes; nothing runs on the frames in between.
+-- Engine modules are loaded lazily, on first use, through `loaded` below.
 
 local V = ...
 
+local type, tostring, tonumber = type, tostring, tonumber
+local pcall, require = pcall, require
+local getmetatable, setmetatable = getmetatable, setmetatable
+local select = select
+
 local M = {}
+
+-- faults are logged once each, never swallowed
+local function warn(what, err)
+  local logOnce = V.logOnce
+  local msg = "praise_helix/context: " .. what .. ": " .. tostring(type(err) == "table" and err.message or err)
+  if type(logOnce) == "function" then logOnce("warn", msg) end
+end
 
 local function set(...)
   local s = {}
-  for _, b in ipairs({ ... }) do s[b] = true end
+  for i = 1, select("#", ...) do s[(select(i, ...))] = true end
   return s
 end
 
@@ -139,6 +152,7 @@ local function screenReleases(s)
   -- Gold/Crystal's box screen keeps its WITHDRAW/STATS/RELEASE rows apart
   if s.phase == "submenu" and type(s.submenuRows) == "function" then
     local ok, rows = pcall(s.submenuRows, s)
+    if not ok then warn("submenuRows", rows) end
     if ok and type(rows) == "table" and rowReleases(rows[s.submenuIndex or 1]) then
       return true
     end
@@ -153,7 +167,8 @@ local function gen1Text(k)
   local Strings = loaded["src.core.Strings"]
   if not Strings then return k end
   local ok, text = pcall(Strings, k)
-  return ok and text or k
+  if not ok then warn("Strings(" .. tostring(k) .. ")", text) return k end
+  return text or k
 end
 local function gen1StartSafe(game, s)
   local row = highlighted(s)
@@ -296,10 +311,10 @@ local function gen3Allowed(game)
       local layer = layers[i]
       local id = layer.id
       if id == "mod_manager" or deniedId(id) then return nil end
-      local state = type(layer.mod) == "table" and layer.mod.state
-      if type(state) == "table" then
-        if state.isModOptions == true or deniedId(state.screenId) then return nil end
-        if screenReleases(state) then noA = true end
+      local layerState = type(layer.mod) == "table" and layer.mod.state
+      if type(layerState) == "table" then
+        if layerState.isModOptions == true or deniedId(layerState.screenId) then return nil end
+        if screenReleases(layerState) then noA = true end
       end
       if id == "start" then
         local SM = loaded["src.ui.game3.start_menu"]
@@ -338,6 +353,7 @@ function M.allowed(game)
   if gen == 3 then ok, s = pcall(gen3Allowed, game)
   else ok, s = pcall(stackAllowed, gen, game) end
   if ok then return s end
+  warn("allowed", s)                 -- no press on a screen it can't read
   return nil
 end
 
@@ -373,23 +389,28 @@ end
 -- chaos until the overworld -- the player went somewhere it must not
 -- follow (a settings screen, the manager, a START row that is not the
 -- game's own and whatever it opened).
-function M.locks(game, prev, cur)
-  local gen = V.generation
-  local ok, hit = pcall(function()
-    if gen == 3 then
-      if type(cur) == "table" then
-        if cur.id == "mod_manager" or deniedId(cur.id) then return true end
-        local state = type(cur.mod) == "table" and cur.mod.state
-        if type(state) == "table" and (state.isModOptions == true or deniedId(state.screenId)) then
-          return true
-        end
+local function locksBody(gen, game, prev, cur)
+  if gen == 3 then
+    if type(cur) == "table" then
+      if cur.id == "mod_manager" or deniedId(cur.id) then return true end
+      local curState = type(cur.mod) == "table" and cur.mod.state
+      if type(curState) == "table" and (curState.isModOptions == true or deniedId(curState.screenId)) then
+        return true
       end
-      return type(prev) == "table" and prev.id == "start" and not gen3StartSafe()
     end
-    if deniedScreen(cur) then return true end
-    return type(prev) == "table" and isStart(gen, prev) and not startSafe(gen, game, prev)
-  end)
-  return ok and hit == true
+    return type(prev) == "table" and prev.id == "start" and not gen3StartSafe()
+  end
+  if deniedScreen(cur) then return true end
+  return type(prev) == "table" and isStart(gen, prev) and not startSafe(gen, game, prev)
+end
+
+function M.locks(game, prev, cur)
+  local ok, hit = pcall(locksBody, V.generation, game, prev, cur)
+  if not ok then
+    warn("locks", hit)
+    return true                      -- can't tell: pause, the safe way
+  end
+  return hit == true
 end
 
 M._deniedId = deniedId
