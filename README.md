@@ -18,10 +18,10 @@ achievements too.
 ## Install
 
 **Easiest:** in the game's launcher, use **Import mod .zip** (or just drag
-`praise_helix-1.11.0.zip` onto the game window). Works the same on Windows, Mac and
+`praise_helix-1.12.0.zip` onto the game window). Works the same on Windows, Mac and
 Linux.
 
-**Manually:** unzip `praise_helix-1.11.0.zip` into a `praise_helix` folder inside the
+**Manually:** unzip `praise_helix-1.12.0.zip` into a `praise_helix` folder inside the
 game's `mods` folder:
 
 | OS | Mods folder |
@@ -134,10 +134,13 @@ that every game has (24 on each Kanto and Hoenn game, 23 on Johto's):
 
 They count whether PRAISE HELIX is on or not, and the crowd's presses count
 as chat's: if the crowd picks the Helix Fossil in your bag, the Helix was
-consulted. The one exception is **Conscientious Objector** (no inputs for
-10 minutes), which only counts *your* buttons, so leaving it to the crowd
-is how it's done. The records are Recomp Achievements' own, kept in your
-save.
+consulted. The one exception is **Conscientious Objector**: with PRAISE
+HELIX on, watch the crowd play for 10 minutes without pressing anything
+yourself. Only time the crowd is really pressing buttons counts. A press of
+yours, or turning PRAISE HELIX OFF, starts it over; anywhere the crowd
+pauses, the clock pauses too. (With BATTLES on TRAINERS, that includes wild
+battles, so ALL is the easiest way to leave it running.) The records are
+Recomp Achievements' own, kept in your save.
 
 ## Where the chaos goes
 

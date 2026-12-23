@@ -325,6 +325,7 @@ local state = {
   ourEdge = {}, oursHeld = {}, lastQueued = {}, queued = {},
   view = false, hookTicked = false, missed = 0,
   presses = 0,              -- every press this mod has started, numbered
+  crowdPresses = 0,         -- only the crowd's, never your queued ones
   booted = false,           -- the boot-time OFF has been applied
   forcedValue = nil,        -- the stale speed a failed OFF left behind
 }
@@ -857,6 +858,7 @@ local function stepCrowd(game, input, cfg)
   end
   if btn and allowed and not completesChord(input, btn) and pressInto("held", game, btn) then
     state.lastSent = btn
+    state.crowdPresses = state.crowdPresses + 1
   end
   -- (an event's riot gaps run from here too)
   state.gap = nextGap(cfg, btn)
@@ -943,7 +945,7 @@ end
 
 -- ------- TPP achievements (only when Recomp Achievements is installed)
 
-V.physical, V.BUTTONS = physical, BUTTONS
+V.physical, V.BUTTONS, V.state = physical, BUTTONS, state
 local okAch, Ach = pcall(V.require, "achievements")
 if not okAch then
   log("warn", "praise_helix: achievements disabled: " .. describe(Ach))
@@ -1159,7 +1161,7 @@ mod.events:on("mod.options_changed", function(ev)
   end
 end)
 
-mod.exports.version = "1.11"
+mod.exports.version = "1.12.0"
 mod.exports._internal = { V = V, context = Context, state = state, step = step,
   setSpeed = setSpeed, SPEEDS = SPEEDS, HOLD = HOLD, PLAYER_EVERY = PLAYER_EVERY,
   STOP_HOLD = STOP_HOLD, MIX_EVERY = MIX_EVERY, BEAT = BEAT, MIXES = MIXES,

@@ -10,8 +10,9 @@
 --
 -- Whether PRAISE HELIX's crowd is on makes no difference: a Helix Fossil
 -- the crowd selected was still consulted.  The one exception is
--- Conscientious Objector, which only counts YOUR inputs -- leaving it to
--- chat for 10 minutes is the point.
+-- Conscientious Objector: 10 minutes of watching the crowd play without a
+-- press of YOURS.  Its time only runs from one crowd press to the next, so
+-- standing around with PRAISE HELIX off, or paused, earns nothing.
 --
 -- How each is seen (engine source, github.com/bryanthaboi/gen1recomp):
 --   evolutions        pokemon.evolved { fromSpecies, toSpecies }
@@ -118,6 +119,8 @@ A.award, A.bump = award, bump
 
 local TICKS = 60                         -- the engine's fixed logic rate
 local IDLE_TICKS = 10 * 60 * TICKS       -- Conscientious Objector: 10 minutes
+local CROWD_GAP = 6 * TICKS              -- a longer wait than this between crowd
+                                         -- presses is a pause (a lull's is 4.5 s)
 local POLL = TICKS                       -- party / items once a second
 local BOX_POLL = 5 * TICKS               -- the boxes every five seconds
 local TOSS_POLL = 6                      -- the bag's counts while it is open
@@ -128,7 +131,7 @@ local FLOOR_GOAL = 50
 local S = {
   ready = false, game = nil, tick = 0,
   cursor = nil, cursorKey = false, cursorBattle = false,
-  idle = 0,
+  idle = 0, idleGap = 0, crowdSeen = nil,
   inStart = false, starts = 0,
   relList = nil, relSnap = {}, relCount = 0,
   seqActive = false, seqDone = false, seqMon = nil,
@@ -142,7 +145,8 @@ A.state = S
 local function reset()
   for k in pairs(done) do done[k] = nil end
   S.cursor, S.cursorKey, S.cursorBattle = nil, false, false
-  S.idle, S.inStart, S.starts = 0, false, 0
+  S.idle, S.idleGap, S.crowdSeen = 0, 0, nil
+  S.inStart, S.starts = false, 0
   S.relList, S.relCount = nil, 0
   S.seqActive, S.seqDone, S.seqMon = false, false, nil
   S.tossOpen, S.tossTimer = false, 0
@@ -430,6 +434,25 @@ local function anyPhysical(input)
   return false
 end
 
+-- Conscientious Objector.  The ticks between two crowd presses are added
+-- when the second one lands, so the clock can't move unless the crowd is
+-- really pressing buttons.  A press of yours, or PRAISE HELIX going OFF,
+-- starts it over; a pause (a screen or battle the crowd stays out of) only
+-- stops it, and the time paused is not counted.
+local function watchIdle(input)
+  local crowd = V.state
+  if not crowd or not crowd.cfg or anyPhysical(input) then
+    S.idle, S.idleGap, S.crowdSeen = 0, 0, nil
+    return
+  end
+  S.idleGap = S.idleGap + 1
+  local n = crowd.crowdPresses
+  if n == S.crowdSeen then return end
+  if S.crowdSeen and S.idleGap <= CROWD_GAP then S.idle = S.idle + S.idleGap end
+  S.crowdSeen, S.idleGap = n, 0
+  if S.idle >= IDLE_TICKS then award("tpp_global_conscientious_objector") end
+end
+
 -- ------------------------------------------------------------------ Hall of Fame
 
 local function onHallOfFame(game)
@@ -501,12 +524,7 @@ function A.observe(game)
   S.cursor, S.cursorKey, S.cursorBattle = bagCursor(game, top)
 
   if not done.tpp_global_conscientious_objector and type(input) == "table" then
-    if anyPhysical(input) then
-      S.idle = 0
-    else
-      S.idle = S.idle + 1
-      if S.idle >= IDLE_TICKS then award("tpp_global_conscientious_objector") end
-    end
+    watchIdle(input)
   end
 
   watchStart(game, top)

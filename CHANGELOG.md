@@ -3,6 +3,14 @@
 Format: [keep a changelog](https://keepachangelog.com/en/1.1.0/).
 Version headings match `manifest.json`'s `version`.
 
+## [1.12.0] - 2026-12-22
+
+### Fixed
+
+- Conscientious Objector no longer unlocks from standing still with PRAISE
+  HELIX off. Its 10 minutes only run while the crowd is really pressing
+  buttons, and pause wherever the crowd does.
+
 ## [1.11] - 2026-11-30
 
 ### Added

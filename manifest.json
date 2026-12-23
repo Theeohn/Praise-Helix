@@ -1,7 +1,7 @@
 {
   "id": "praise_helix",
   "name": "Praise Helix",
-  "version": "1.11",
+  "version": "1.12.0",
   "api": 2,
   "entry": "main.lua",
   "profile": "content",

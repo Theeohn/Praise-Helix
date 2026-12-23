@@ -156,7 +156,7 @@ M.LIST = {
     description = "Open and close the pause/Start menu 9 times in a row without moving." },
   { id = "tpp_global_conscientious_objector", title = "Conscientious Objector", points = 25,
     category = "TPP CHAOS",
-    description = "Don't make any inputs for 10 minutes." },
+    description = "With PRAISE HELIX on, watch chat play for 10 minutes without any inputs of your own." },
   { id = "tpp_global_whiteout_streak", title = "Voices Are Distracted", points = 15,
     category = "TPP CHAOS", goal = 3, unit = "BLACKOUTS",
     description = "Black out / white out 3 times in a single save file." },
