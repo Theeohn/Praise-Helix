@@ -5,6 +5,10 @@ Version headings match `manifest.json`'s `version`.
 
 ## [1.12.0] - 2026-12-22
 
+### Changed
+
+- Now under the MIT license (1.11 and earlier were GPL-3.0).
+
 ### Fixed
 
 - Conscientious Objector no longer unlocks from standing still with PRAISE

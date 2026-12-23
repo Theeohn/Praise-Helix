@@ -237,4 +237,4 @@ in the overworld:
 
 ## License
 
-GPL-3.0 (see `LICENSE`), matching the project it builds on.
+MIT (see `LICENSE`).
