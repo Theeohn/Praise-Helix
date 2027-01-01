@@ -12,6 +12,7 @@
 --   M.ALL          every button
 --   M.NO_A         every button but A
 --   M.NO_A_START   every button but A and START
+--   M.FIELD4       (the DS games) every button; SELECT goes in as Y
 --   nil            no random press at all
 --
 -- Never pressed into (nil), and the chaos stays paused until you are back
@@ -65,6 +66,8 @@ end
 M.ALL = set("up", "down", "left", "right", "a", "b", "start", "select")
 M.NO_A = set("up", "down", "left", "right", "b", "start", "select")
 M.NO_A_START = set("up", "down", "left", "right", "b", "select")
+-- the field of the DS games: see M.sent
+M.FIELD4 = set("up", "down", "left", "right", "a", "b", "start", "select")
 
 local function verdict(noA, noStart)
   if noStart then return M.NO_A_START end
@@ -344,6 +347,258 @@ local function gen3Allowed(game)
   return verdict(noA, noStart)
 end
 
+-- ---------------------------------------------------------- Gen 4
+--
+-- HeartGold and SoulSilver keep no stack of screens: whatever is open is a
+-- field of the game itself (Game4:action has the order).
+--
+-- What is different there:
+--   SELECT in the field is the recomp's own "Save and return to the launcher?".
+--     The crowd never presses it: its SELECT is Y there, which uses the item you
+--     registered, as SELECT does in the other games.
+--   EXIT on the START menu goes back to the title screen: never A, like QUIT.
+--   Any question that is about saving or leaving the game never gets a YES.
+
+-- full-screen apps the chaos may press in; any other (the GTS, the Wi-Fi Club, the
+-- Pal Pad, Mystery Gift, the Battle Frontier's desks, films) gets no press
+local GEN4_APPS = { "field.PC", "TrainerCard", "Signature", "mail.Mailbox", "mail.EasyChat", "mail.Pots",
+  "DressUp", "BallCapsuleEditor", "HallOfFame" }
+local function gen4App(app)
+  local mt = getmetatable(app)
+  if not mt then return false end
+  for i = 1, #GEN4_APPS do
+    if loaded["src.core.game4." .. GEN4_APPS[i]] == mt then return true end
+  end
+  return false
+end
+
+-- the PC's RELEASE, by arrangement of the screen (src/core/game4/boxes): deposit,
+-- withdraw, move, move from the party
+local GEN4_RELEASE = { [0] = 10, [2] = 37, [3] = 40, [5] = 12 }
+local function gen4Releases(pc)
+  if pc.shrink then return true end                  -- it is on its way out
+  if pc.prompt then return pc.mode ~= 3 end          -- "release it?", or a smaller question
+  return pc.at ~= nil and pc.at == GEN4_RELEASE[pc.layout]
+end
+
+local GEN4_SAFE = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true }
+local function gen4Root(menu)
+  local Menu = loaded["src.core.game4.FieldMenu"]
+  return Menu ~= nil and type(menu) == "table" and Menu.isRoot ~= nil and Menu.isRoot(menu) == true
+end
+-- which of the game's own buttons is highlighted (nil: none of them)
+local function gen4Slot(menu)
+  local icon = type(menu.icons) == "table" and menu.icons[menu.cursor]
+  return type(icon) == "table" and icon.slot or nil
+end
+local function gen4StartSafe(menu)
+  return not menu.places and GEN4_SAFE[gen4Slot(menu)] == true
+end
+
+-- the Union Room, the rooms of the Wi-Fi Club and the Global Terminal
+local function gen4Link(game)
+  if game.unionUi then return true end
+  local player, Ids = game.player, loaded["src.mods.gen4.Ids"]
+  local name = Ids and Ids.map and Ids.map(player.map)
+  return type(name) == "string" and (name == "UNION" or find(name, "WIFI", 1, true) ~= nil
+    or find(name, "GLOBAL_TERMINAL", 1, true) ~= nil)
+end
+
+-- a YES / NO about saving or leaving the game?
+local function aboutSaving(text)
+  if type(text) ~= "string" then return false end
+  local s = " " .. lower(text:gsub("\4%d", ""):gsub("[%s\1-\31]+", " ")) .. " "
+  return find(s, "%f[%a]sav[ei]") ~= nil or find(s, "unsaved", 1, true) ~= nil or find(s, "launcher", 1, true) ~= nil
+    or find(s, "main menu", 1, true) ~= nil or find(s, "title screen", 1, true) ~= nil
+end
+
+local function gen4Allowed(game)
+  if type(game.player) ~= "table" or game.title or gen4Link(game) then return nil end
+  local noA, noStart = false, false
+  local list = states(game)                          -- a mod's own screens
+  for i = 1, list and #list or 0 do
+    local s = list[i]
+    if deniedScreen(s) then return nil end
+    if screenReleases(s) then noA = true end
+  end
+  if list and #list > 0 then return verdict(noA, noStart) end
+
+  local b = game.battle
+  if b then
+    if b.tutorialMode or b.duel then return nil end  -- the catching lesson; against a friend
+    if not battleAllowed(b.trainer and true or false) then return nil end -- (false in the wild)
+    return M.ALL
+  end
+  local pc = game.pc
+  if pc then
+    if not gen4App(pc) then return nil end
+    if getmetatable(pc) == loaded["src.core.game4.field.PC"] and not pc.detail and gen4Releases(pc) then
+      return M.NO_A
+    end
+    return M.ALL
+  end
+  if game.namingScreen then return M.ALL end
+  local menu = game.menu
+  if menu then
+    local mt = getmetatable(menu)
+    if mt ~= nil and (mt == loaded["src.core.game4.field.LinkList"] or mt == loaded["src.core.game4.field.ChatLog"]) then
+      return nil
+    end
+    if mt ~= loaded["src.core.game4.FieldMenu"] then return M.ALL end -- a shop, the bag, a card game
+    if menu.recomp then return nil end                -- OPTIONS, and the recomp's own
+    if menu.saving then
+      -- YES or NO, twice if there is a save already: only ever NO
+      local ask = menu.saving.prompt
+      return ask and ask.no == true and M.ALL or M.NO_A_START
+    end
+    if menu.panel then return M.ALL end
+    local slot = gen4Slot(menu)
+    if not gen4StartSafe(menu) then return M.NO_A end
+    return slot == 6 and M.NO_A_START or M.ALL
+  end
+  if game.prompt and aboutSaving(game.dialog) and game.no ~= true then return M.NO_A_START end
+  if game.list then
+    local row = game.list.items and game.list.items[game.list.cursor]
+    if rowReleases(row) or type(row) == "table" and mentionsRelease(row.text) then return M.NO_A end
+    return M.ALL
+  end
+  if game.choice then return M.ALL end
+  return M.FIELD4
+end
+
+-- ---------------------------------------------------------- Gen 5
+--
+-- Black and White say what is open in `mode`: the field, the START menu, a talk, a
+-- question, a battle, a screen of its own ("services").
+--
+-- What is different there:
+--   SELECT does nothing in the field.  The crowd's goes in as Y, which opens the
+--     Ready menu, where the items you registered are, once there is one.
+--   EXIT on the START menu goes back to the title screen: never A, like QUIT.
+--   START answers a question as A does, so a YES about saving gets neither.
+
+-- where there is no adventure to play: the title, Mystery Gift, a competition
+local GEN5_OUTSIDE = set("title", "opening", "titlesave", "startrow", "intro", "gender", "cry", "selector",
+  "mysterygift", "competition")
+local GEN5_SAFE = { [1] = true, [2] = true, [3] = true, [4] = true, [6] = true, [7] = true, [9] = true }
+local GEN5_RELEASE = 77                              -- the row of a Box's menu (menu/Boxes)
+
+-- the Wi-Fi Club, the GTS, battles and trades with somebody else, and the counters
+-- of the Global Terminal
+local function gen5Link(game)
+  if game.global or game.unionUi or game.unionRoom or game.home then return true end
+  local s = game.mode == "services" and game.service
+  if type(s) == "table" then
+    if s.job ~= nil or s.link ~= nil then return true end
+    if s.screen ~= nil and (s.screen == loaded["src.core.game5.global.Pad"]
+        or s.screen == loaded["src.core.game5.global.Wait"]) then return true end
+  end
+  return type(game.player) == "table" and game.player.map == "zone:41"
+end
+
+local function gen5Playing(game)
+  return type(game.player) == "table" and type(game.adopted) == "table" and not game.credits and not game.leaving
+    and not GEN5_OUTSIDE[game.mode] and not GEN5_OUTSIDE[game.background] and not gen5Link(game)
+end
+
+-- a Box with RELEASE highlighted, or asking about it: -> true
+local function gen5Releases(s)
+  if s.asking then return s.asking.at ~= 2 end       -- (any question there: only ever NO)
+  local rows = type(s.menu) == "table" and s.menu.rows
+  if type(rows) ~= "table" then return false end
+  local at = tonumber(type(s.cursor) == "string" and s.cursor:match("^r(%d+)$"))
+  local row = at and rows[at - (7 - #rows) + 1]
+  return type(row) ~= "table" or row[1] == GEN5_RELEASE -- (can't tell: as if it were)
+end
+
+local function gen5StartSafe(menu)
+  return GEN5_SAFE[menu.choice] == true
+end
+
+local function gen5Allowed(game)
+  if not gen5Playing(game) then return nil end
+  local noA, noStart = false, false
+  local list = states(game)                          -- a mod's own screens
+  for i = 1, list and #list or 0 do
+    local s = list[i]
+    if deniedScreen(s) then return nil end
+    if screenReleases(s) then noA = true end
+  end
+  if list and #list > 0 then return verdict(noA, noStart) end
+
+  local mode, menu = game.mode, game.menu
+  if mode == "options" or type(menu) == "table" and menu.recomp then return nil end
+  if mode == "battle" or game.adopted.battle then
+    local b = game.battle
+    if type(b) ~= "table" or b.kind == "tutorial" or b.duel or b.tape then return nil end
+    if not battleAllowed(b.trainer and true or false) then return nil end
+    return M.ALL
+  end
+  if mode == "menu" then
+    if not gen5StartSafe(menu) then return M.NO_A end
+    return menu.choice == 4 and M.NO_A_START or M.ALL
+  end
+  if mode == "confirm" then
+    local words = type(game.page) == "table" and table.concat(game.page, " ") or ""
+    if (game.saveWindow or aboutSaving(words)) and game.cursor ~= 2 then return M.NO_A_START end
+    return M.ALL
+  end
+  if mode == "services" then
+    local s = game.service
+    if type(s) ~= "table" then return M.ALL end
+    local Boxes = loaded["src.core.game5.menu.Boxes"]
+    if s.screen ~= nil and Boxes and s.screen == Boxes.screen then return verdict(gen5Releases(s), false) end
+    local row = type(s.rows) == "table" and s.rows[tonumber(s.index) or 1]
+    if mentionsRelease(row) or type(row) == "table" and rowReleases(row) then return M.NO_A end
+    return M.ALL
+  end
+  if mode == "field" and game.player.ready then return M.FIELD4 end
+  return M.ALL
+end
+
+-- the button that goes into the game for `btn`, chosen from `allowed`
+function M.sent(allowed, btn)
+  if allowed == M.FIELD4 and btn == "select" then return "y" end
+  return btn
+end
+
+local function gen4Top(game)
+  if game.title then return game.title end
+  local list = states(game)
+  local top = list and list[#list]
+  if top then return top end
+  if game.battle or game.pc or game.namingScreen then return game.battle or game.pc or game.namingScreen end
+  local menu = game.menu
+  return type(menu) == "table" and (menu.recomp or menu.saving or menu.panel or menu) or false
+end
+
+local function gen4Locks(game, prev, cur)
+  if game.title or deniedScreen(cur) then return true end
+  local menu = game.menu
+  if type(menu) == "table" and menu.recomp then return true end
+  return gen4Root(prev) and prev ~= cur and not gen4StartSafe(prev)
+end
+
+local function gen5Top(game)
+  if GEN5_OUTSIDE[game.mode] or GEN5_OUTSIDE[game.background] then return game.opening or game.menu or "title" end
+  local list = states(game)
+  local top = list and list[#list]
+  if top then return top end
+  local menu, mode = game.menu, game.mode
+  if type(menu) == "table" and menu.recomp then return menu.recomp end
+  if mode == "menu" then return menu end
+  if mode == "services" and type(game.service) == "table" then return game.service end
+  if mode == "battle" then return game.battle end
+  return false
+end
+
+local function gen5Locks(game, prev, cur)
+  if not gen5Playing(game) or deniedScreen(cur) then return true end
+  local menu = game.menu
+  if game.mode == "options" or type(menu) == "table" and menu.recomp then return true end
+  return type(prev) == "table" and prev == menu and prev ~= cur and not gen5StartSafe(prev)
+end
+
 -- ---------------------------------------------------------- the API
 
 function M.allowed(game)
@@ -351,6 +606,8 @@ function M.allowed(game)
   local gen = V.generation
   local ok, s
   if gen == 3 then ok, s = pcall(gen3Allowed, game)
+  elseif gen == 4 then ok, s = pcall(gen4Allowed, game)
+  elseif gen == 5 then ok, s = pcall(gen5Allowed, game)
   else ok, s = pcall(stackAllowed, gen, game) end
   if ok then return s end
   warn("allowed", s)                 -- no press on a screen it can't read
@@ -365,6 +622,8 @@ function M.top(game)
     local layers = Stack and Stack._layers
     return (type(layers) == "table" and layers[#layers]) or false
   end
+  if V.generation == 4 then return gen4Top(game) end
+  if V.generation == 5 then return gen5Top(game) end
   local list = states(game)
   return (list and list[#list]) or false
 end
@@ -378,6 +637,12 @@ function M.overworld(game, top)
     local Battle = loaded["src.core.game3.battle"]
     if Battle and Battle.isActive and Battle.isActive() then return false end
     return game.phase == "field" and game.session ~= nil
+  elseif gen == 4 then
+    return top == false and type(game.player) == "table" and not game.title
+      and type(game.roaming) == "function" and game:roaming() == true and not gen4Link(game)
+  elseif gen == 5 then
+    return top == false and game.mode == "field" and game.background == "field" and not game.script
+      and gen5Playing(game)
   elseif gen == 2 then
     return top == false and game.phase == "play" and type(game.world) == "table"
       and not game.world.battleActive
@@ -400,6 +665,8 @@ local function locksBody(gen, game, prev, cur)
     end
     return type(prev) == "table" and prev.id == "start" and not gen3StartSafe()
   end
+  if gen == 4 then return gen4Locks(game, prev, cur) end
+  if gen == 5 then return gen5Locks(game, prev, cur) end
   if deniedScreen(cur) then return true end
   return type(prev) == "table" and isStart(gen, prev) and not startSafe(gen, game, prev)
 end
