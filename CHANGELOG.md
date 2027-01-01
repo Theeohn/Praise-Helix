@@ -3,6 +3,34 @@
 Format: [keep a changelog](https://keepachangelog.com/en/1.1.0/).
 Version headings match `manifest.json`'s `version`.
 
+## [2.0.0] - 2026-12-31
+
+### Added
+
+- **HeartGold and SoulSilver.** BRDJESUS and HELIX, EVENTS, BATTLES and the
+  START+SELECT off switch all work there, on keyboard, pad and touch.
+- Safety rules for what is new in those two games. On the field the crowd's
+  SELECT goes in as Y (your registered item), as the recomp's own SELECT there
+  asks to save and return to the launcher. Never A on the START menu's EXIT or
+  OPTIONS. Never A or START on YES to any question about saving or leaving.
+  Never A on RELEASE in any of the PC's modes, or during a release. None of it
+  in the Union Room, the Wi-Fi rooms, the Global Terminal, the GTS, the Pal Pad
+  or Mystery Gift.
+- **Black and White**, with the same rules for Unova's own screens: never A on EXIT,
+  OPTIONS or a Box's RELEASE, never A or START on YES to saving, leaving or what a
+  Box asks, and nothing at all in the Global Terminal, the GTS, the Wi-Fi Club, the
+  Union Room or Mystery Gift. SELECT goes in as Y, which opens the Ready menu.
+
+### Changed
+
+- Needs gen1recomp 0.4.35 or newer (the mod API of the DS games).
+  Nothing changes in the other 11 games.
+
+### Known
+
+- No TPP achievements in the DS games, as Recomp Achievements does not run there
+  yet.
+
 ## [1.12.0] - 2026-12-22
 
 ### Changed

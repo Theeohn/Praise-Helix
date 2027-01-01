@@ -71,6 +71,10 @@
 -- weighted draws walk precomputed cumulative arrays with numeric loops.
 
 local mod = ...
+do -- (why: see lib/native.lua)
+  local source = assert(mod:read("lib/native.lua"), "praise_helix: lib/native.lua is missing -- reinstall the mod")
+  mod = assert((loadstring or load)(source, "=praise_helix/lib/native.lua"))(mod)
+end
 
 -- ------- cached globals (locals are register-allocated under LuaJIT)
 
@@ -142,11 +146,11 @@ local function ticks(seconds) return floor(seconds * TICK_RATE + 0.5) end
 
 local function generation()
   local n = tonumber(mod.generation)
-  if n == 1 or n == 2 or n == 3 then return n end
+  if n == 1 or n == 2 or n == 3 or n == 4 or n == 5 then return n end
   local ok, GameVersion = pcall(require, "src.core.GameVersion")
   if ok and type(GameVersion) == "table" and type(GameVersion.generation) == "function" then
     local okG, g = pcall(GameVersion.generation)
-    if okG and (g == 2 or g == 3) then return g end
+    if okG and (g == 2 or g == 3 or g == 4 or g == 5) then return g end
     if not okG then logOnce("warn", "praise_helix: GameVersion.generation failed: " .. describe(g)) end
   end
   return 1
@@ -292,11 +296,14 @@ local function setSpeed(game, v)
   loader.modOptions = loader.modOptions or {}
   loader.modOptions[id] = loader.modOptions[id] or {}
   loader.modOptions[id].speed = v
+  -- (the DS games keep their options on the game, not in the save)
   local save = game.save
-  if type(save) == "table" and type(save.options) == "table" then
-    save.options.modOptions = save.options.modOptions or {}
-    save.options.modOptions[id] = save.options.modOptions[id] or {}
-    save.options.modOptions[id].speed = v
+  local options = type(save) == "table" and save.options or V.generation == 4 and game.options
+    or V.generation == 5 and game.host
+  if type(options) == "table" then
+    options.modOptions = options.modOptions or {}
+    options.modOptions[id] = options.modOptions[id] or {}
+    options.modOptions[id].speed = v
   end
   if type(game.writeOptions) == "function" then
     local ok, err = pcall(game.writeOptions, game)
@@ -352,6 +359,14 @@ local function physical(input, btn)
     source = next(src, source)
   end
   return false
+end
+
+-- Is SELECT (or START) really held?  HeartGold and SoulSilver keep a pad's
+-- SELECT back in the field until it is let go, and only note it on the game.
+local function holding(game, input, btn)
+  local st = input.state
+  if st and st[btn] and physical(input, btn) then return true end
+  return btn == "select" and V.generation == 4 and not not game.selectHeld
 end
 
 local function dropOurs(btn)
@@ -642,13 +657,18 @@ end
 -- ------- HELIX: the game sees only this mod's presses
 --
 -- While HELIX runs, the input's readers -- isDown and wasPressed, which
--- every screen of all three generations reads buttons through -- answer
+-- every screen of every generation reads buttons through -- answer
 -- from this mod's own presses only.  The player's buttons are collected
 -- raw and one is fed back in every 0.6 seconds.  The view is only in place
 -- while HELIX is running, and it takes itself out if this mod stops
 -- stepping for any reason: Input:step notices two steps with no tick from
 -- the hook below.  (The view's functions are built once per install, never
 -- per tick.)
+
+-- the buttons that go through the queue; a DS has others, which stay yours
+local QUEUED = {}
+for i = 1, NBUTTONS do QUEUED[BUTTONS[i]] = true end
+local function yours(btn) return V.generation >= 4 and not QUEUED[btn] end
 
 local saved = nil   -- { input, isDown, wasPressed, isTouchDown, step, my* }
 
@@ -680,13 +700,13 @@ local function installView(input)
   local s = { input = input, isDown = realDown, wasPressed = realPressed,
     isTouchDown = realTouch, step = realStep }
   s.myDown = function(self, btn)
-    if state.view then return oursHeld[btn] ~= nil end
+    if state.view and not yours(btn) then return oursHeld[btn] ~= nil end
     return realDown(self, btn)
   end
   s.myPressed = function(self, btn)
     -- an edge this mod made this step -- even on a button you hold, which
     -- the real input would not count as new
-    if state.view then return ourEdge[btn] == state.tick end
+    if state.view and not yours(btn) then return ourEdge[btn] == state.tick end
     return realPressed(self, btn)
   end
   if type(realTouch) == "function" then
@@ -856,7 +876,8 @@ local function stepCrowd(game, input, cfg)
   elseif allowed then
     btn = crowdButton(cfg, allowed, input)
   end
-  if btn and allowed and not completesChord(input, btn) and pressInto("held", game, btn) then
+  if btn and allowed and not completesChord(input, btn)
+      and pressInto("held", game, Context.sent(allowed, btn)) then
     state.lastSent = btn
     state.crowdPresses = state.crowdPresses + 1
   end
@@ -885,8 +906,7 @@ local function step(game)
   state.hookTicked = true
 
   -- START+SELECT held together: the off switch, ahead of everything
-  local st = input.state
-  if st and st.start and st.select and physical(input, "start") and physical(input, "select") then
+  if holding(game, input, "start") and holding(game, input, "select") then
     state.stopFor = state.stopFor + 1
     if state.stopFor == 1 then
       -- the START (or SELECT) that began it is not something to copy
@@ -907,7 +927,7 @@ local function step(game)
       disarm()
     elseif state.held then
       local allowed = Context.allowed(game)
-      if not (allowed and allowed[state.held.btn]) then let("held") end
+      if not (allowed and (allowed[state.held.btn] or state.held.btn == "y")) then let("held") end
     end
   end
 
@@ -946,7 +966,9 @@ end
 -- ------- TPP achievements (only when Recomp Achievements is installed)
 
 V.physical, V.BUTTONS, V.state = physical, BUTTONS, state
-local okAch, Ach = pcall(V.require, "achievements")
+-- (it does not know the DS games yet)
+local okAch, Ach = true, nil
+if V.generation < 4 then okAch, Ach = pcall(V.require, "achievements") end
 if not okAch then
   log("warn", "praise_helix: achievements disabled: " .. describe(Ach))
   Ach = nil
@@ -1047,7 +1069,7 @@ end
 -- ------- TILT and COLORS are off while it runs
 --
 -- The recomp's display ladder: "2" cycles COLORS (Gen 1) / COLOR (Gen 2),
--- "3" cycles TILT (all three; Gen 3 has no COLORS key).  On a gamepad,
+-- "3" cycles TILT (all four; Gen 3 and 4 have no COLORS key).  On a gamepad,
 -- SELECT+A / SELECT+B send that same "2" / "3" (GamepadMap.displayChordDigit).
 -- While PRAISE HELIX is on:
 --   keyboard  the 2 / 3 hotkey is swallowed, only where the game would have
@@ -1075,7 +1097,7 @@ end
 local function isDisplayHotkey(game, key)
   local hk = hotkeyOf(key)
   local gen = V.generation
-  if gen == 3 then
+  if gen >= 3 then
     if hk ~= "3" then return false end
     local input = game.input
     if type(input) == "table" and (input.captureArmed
@@ -1103,12 +1125,13 @@ mod.hooks:wrap("input.key", function(nextKey, game, ctx)
 end)
 
 -- The gamepad chord.  Gen 1 and 2 turn it into self:keypressed(digit),
--- Gen 3 into self:_hotkey(digit); for the one pad press, that method is
+-- Gen 3 into self:_hotkey(digit), Gen 4 and 5 into self:tiltStep(); for the one pad press, that method is
 -- stood in for on the game object, and put back straight after.
-local CHORD_METHOD = (V.generation == 3) and "_hotkey" or "keypressed"
+local CHORD_METHOD = (V.generation >= 4) and "tiltStep" or (V.generation == 3) and "_hotkey" or "keypressed"
 local padCtx, padReal = nil, nil
 
 local function bypassChord(self, key)
+  if CHORD_METHOD == "tiltStep" then return false end    -- Gen 4 and 5 go on to the button
   if DISPLAY_DIGIT[key] and padCtx then
     if CHORD_METHOD == "_hotkey" then return false end   -- Gen 3 goes on to the button
     -- Gen 1/2: the one thing padPressedBody does after the chord
@@ -1127,7 +1150,7 @@ local function displayChordButton(button)
   return ok and DISPLAY_DIGIT[digit] == true
 end
 
--- nextPad with the chord stood in for (Gen 1-3) when it could fire
+-- nextPad with the chord stood in for when it could fire
 local function padThrough(nextPad, game, ctx)
   if not (state.cfg and type(game) == "table" and displayChordButton(ctx.button)) then
     return pcall(nextPad, game, ctx)
@@ -1161,7 +1184,7 @@ mod.events:on("mod.options_changed", function(ev)
   end
 end)
 
-mod.exports.version = "1.12.0"
+mod.exports.version = "2.0.0"
 mod.exports._internal = { V = V, context = Context, state = state, step = step,
   setSpeed = setSpeed, SPEEDS = SPEEDS, HOLD = HOLD, PLAYER_EVERY = PLAYER_EVERY,
   STOP_HOLD = STOP_HOLD, MIX_EVERY = MIX_EVERY, BEAT = BEAT, MIXES = MIXES,

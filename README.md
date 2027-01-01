@@ -4,7 +4,7 @@
 virtual Twitch chat plays along: a crowd that mostly tries to do what *you*
 are doing, a little late, with noise, herders and the odd troll mixed in.
 It presses UP, DOWN, LEFT, RIGHT, A, B, START and SELECT, and it works on
-**Gen 1, Gen 2 and Gen 3**.
+**Gen 1, Gen 2, Gen 3, HeartGold and SoulSilver, and Black and White**.
 
 It goes nearly everywhere you can, the way the stream did: the bag, the
 party, the PC, shops, the POKéMON CENTER, the Day-Care, NPCs' questions,
@@ -18,10 +18,10 @@ achievements too.
 ## Install
 
 **Easiest:** in the game's launcher, use **Import mod .zip** (or just drag
-`praise_helix-1.12.0.zip` onto the game window). Works the same on Windows, Mac and
+`praise_helix-2.0.0.zip` onto the game window). Works the same on Windows, Mac and
 Linux.
 
-**Manually:** unzip `praise_helix-1.12.0.zip` into a `praise_helix` folder inside the
+**Manually:** unzip `praise_helix-2.0.0.zip` into a `praise_helix` folder inside the
 game's `mods` folder:
 
 | OS | Mods folder |
@@ -35,8 +35,10 @@ game's `mods` folder:
 Either way, finish by enabling **Praise Helix** in the Mod Manager (`F10`) or a
 profile.
 
-Supports Red/Blue/Yellow, Gold/Silver/Crystal, and
-Ruby/Sapphire/Emerald/FireRed/LeafGreen.
+Supports Red/Blue/Yellow, Gold/Silver/Crystal,
+Ruby/Sapphire/Emerald/FireRed/LeafGreen, HeartGold/SoulSilver and
+Black/White. Needs
+gen1recomp 0.4.35 or newer.
 
 ## Options
 
@@ -120,7 +122,8 @@ installed too, Praise Helix adds 40 Twitch Plays Pokemon lore achievements
 to it, under their own **PRAISE HELIX** tab in the TROPHIES menu. Without
 it, nothing changes: Praise Helix runs exactly as before.
 
-Each of the recomp's 11 games gets its own run's set, plus 18 universal ones
+(The DS games have none yet: Recomp Achievements does not run
+there.) Each of the 11 Gen 1 to 3 games gets its own run's set, plus 18 universal ones
 that every game has (24 on each Kanto and Hoenn game, 23 on Johto's):
 
 | Set | Games | Achievements |
@@ -178,6 +181,36 @@ in the overworld:
 - the title screen, intro and main menu
 - the old man's catching demo
 
+## HeartGold and SoulSilver
+
+Everything above holds there too. What is different:
+
+- **The crowd's SELECT is Y** on the field: it uses the item you registered,
+  as SELECT does in the other games. The recomp's own SELECT there asks to
+  save and go back to the launcher, and the crowd never presses that.
+- **Never A on EXIT** in the START menu, nor on OPTIONS. If you press one
+  yourself, the crowd pauses until you're back in the overworld.
+- **Never YES to a question about saving or leaving**, whoever asks it. The
+  crowd can only answer NO or back out.
+- It stays out of the Union Room, the Wi-Fi rooms, the Global Terminal, the
+  GTS, the Pal Pad and Mystery Gift, and of a few full-screen pages it can't
+  read, like the Battle Frontier's desks and the photo album.
+- L, R, X and Y stay yours with HELIX: they don't go through the queue.
+- The touch screen is yours alone. The crowd only has buttons.
+
+## Black and White
+
+The same again, with what Unova does its own way:
+
+- **The crowd's SELECT is Y** on the field once you have registered something: it
+  opens the Ready menu. Before that, SELECT does nothing, as for you.
+- **Never A on EXIT or OPTIONS** in the START menu, and never A or START on YES to a
+  question about saving or leaving (START answers questions there, like A).
+- **Never A on RELEASE** in the PC's boxes, nor on YES to what the box asks next.
+- It stays out of the Global Terminal, the GTS, the Wi-Fi Club, the Union Room,
+  battles and trades with other people, and Mystery Gift. Professor Juniper's
+  catching lesson is yours too.
+
 ## Things to know
 
 - Every crowd press, followers' included, goes through the rules above. A
@@ -190,7 +223,8 @@ in the overworld:
   (BRDJESUS or HELIX), the recomp's display shortcuts are switched off:
   the **2** (COLORS) and **3** (TILT) keys do nothing, and on a gamepad
   **SELECT+A** and **SELECT+B** are just A and B, whoever is holding
-  SELECT. (Gen 3 has no COLORS key, so there it's TILT only.) A screen
+  SELECT. (Gen 3 and the DS games have no COLORS key, so there
+  it's TILT only.) A screen
   that takes typed keys, or a key you're rebinding, still gets 2 and 3.
   The OPTIONS menu's own TILT and COLORS rows still work, and the
   shortcuts come back the moment it's OFF again.
